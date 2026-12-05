@@ -84,12 +84,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # Idempotent: the desktop release workflow may create the release first.
+          REPO="${GITHUB_REPOSITORY}"
           for i in 1 2 3 4 5 6; do
-            gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 && break
+            gh release view "${GITHUB_REF_NAME}" -R "$REPO" >/dev/null 2>&1 && break
             gh release create "${GITHUB_REF_NAME}" \
+              -R "$REPO" \
               --title "AzadNet ${GITHUB_REF_NAME}" \
               --notes "AzadNet ${GITHUB_REF_NAME}" \
               2>/dev/null && break
             sleep 5
           done
-          gh release upload "${GITHUB_REF_NAME}" out/*.apk --clobber
+          gh release upload "${GITHUB_REF_NAME}" out/*.apk -R "$REPO" --clobber
