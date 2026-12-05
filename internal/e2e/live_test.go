@@ -72,7 +72,7 @@ func TestLiveTunnelAndRelay(t *testing.T) {
 	mods := worker.Modules(pskB64, "e2e")
 
 	t.Logf("deploying %s ...", name)
-	if err := c.Deploy(ctx, acct, name, mods); err != nil {
+	if _, err := c.Deploy(ctx, acct, name, mods); err != nil {
 		t.Fatalf("deploy: %v", err)
 	}
 	t.Cleanup(func() {
