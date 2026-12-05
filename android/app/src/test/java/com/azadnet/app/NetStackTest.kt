@@ -60,7 +60,7 @@ class NetStackTest {
         val h = Harness()
         h.stack.handlePacket(synPacket())
         // The SYN-ACK is sent from the openStream coroutine; wait briefly.
-        val pkt = waitFor(h) { it.isNotEmpty() }.first()
+        val pkt = waitFor(h.out) { it.isNotEmpty() }.first()
         val ip = Packet.parseIp(pkt)
         val tcp = Packet.parseTcp(ip.payload)
         assertEquals(Packet.SYN or Packet.ACK, tcp.flags)
@@ -86,7 +86,7 @@ class NetStackTest {
         waitFor(stream) { stream.written.isNotEmpty() }
         assertArrayEquals(payload, stream.written.first())
 
-        val ack = waitFor(h) { it.size >= 2 }.last()
+        val ack = waitFor(h.out) { it.size >= 2 }.last()
         val tcp = Packet.parseTcp(Packet.parseIp(ack).payload)
         assertEquals(Packet.ACK, tcp.flags)
         assertEquals(101L + payload.size, tcp.ack)
@@ -101,7 +101,7 @@ class NetStackTest {
                 40001, 443, seq = 5, ack = 5, flags = Packet.PSH or Packet.ACK, payload = byteArrayOf(1),
             )
         )
-        val pkt = waitFor(h) { it.isNotEmpty() }.first()
+        val pkt = waitFor(h.out) { it.isNotEmpty() }.first()
         val tcp = Packet.parseTcp(Packet.parseIp(pkt).payload)
         assertTrue((tcp.flags and Packet.RST) != 0)
     }
