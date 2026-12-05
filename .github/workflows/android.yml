@@ -1,0 +1,94 @@
+name: Android
+
+# Builds the AzadNet Android app entirely on GitHub:
+#   - Kotlin unit tests (crypto vectors shared with Go + worker, frame codec,
+#     packet parsing, TCP stack)
+#   - debug + release APKs (release signed with the repo keystore secret)
+#   - on version tags: attaches the APKs to the GitHub Release
+#
+# Nothing is built locally — this workflow is the only build environment.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Android tests + APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform + build-tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests (Kotlin)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest
+
+      - name: Build APKs (debug + release)
+        working-directory: android
+        env:
+          AZADNET_KS_B64: ${{ secrets.AZADNET_KS_B64 }}
+          AZADNET_KS_PASS: ${{ secrets.AZADNET_KS_PASS }}
+          AZADNET_KEY_ALIAS: ${{ secrets.AZADNET_KEY_ALIAS }}
+          AZADNET_KEY_PASS: ${{ secrets.AZADNET_KEY_PASS }}
+        run: ./gradlew :app:assembleDebug :app:assembleRelease
+
+      - name: Collect APKs
+        run: |
+          VER="${GITHUB_REF_NAME}"
+          mkdir -p out
+          cp android/app/build/outputs/apk/debug/app-debug.apk "out/azadnet-debug-${VER}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "out/azadnet-${VER}.apk"
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: azadnet-apks
+          path: out/*.apk
+          if-no-files-found: error
+
+  release:
+    name: Publish APKs to release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: azadnet-apks
+          path: out
+
+      - name: Attach to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Idempotent: the desktop release workflow may create the release first.
+          for i in 1 2 3 4 5 6; do
+            gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 && break
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "AzadNet ${GITHUB_REF_NAME}" \
+              --notes "AzadNet ${GITHUB_REF_NAME}" \
+              2>/dev/null && break
+            sleep 5
+          done
+          gh release upload "${GITHUB_REF_NAME}" out/*.apk --clobber

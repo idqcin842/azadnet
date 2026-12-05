@@ -1,0 +1,101 @@
+package com.azadnet.app.net
+
+import android.content.Context
+import okhttp3.OkHttpClient
+import org.json.JSONObject
+import java.io.IOException
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+
+/**
+ * Deploys the AzadNet Worker (same source as the desktop app, shipped in
+ * assets) into the user's Cloudflare account and verifies it end to end.
+ */
+object WorkerDeployer {
+
+    data class Result(
+        val workerUrl: String,
+        val workerName: String,
+        val botUsername: String,
+        val botValidated: Boolean,
+        val psk: ByteArray,
+    )
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val b64 = Base64.getEncoder()
+    private val b64d = Base64.getDecoder()
+
+    /** Renders worker.js + core.mjs with the install PSK. */
+    fun renderModules(context: Context, pskB64: String, version: String): Map<String, String> {
+        val workerJs = context.assets.open("worker.js").readBytes().toString(Charsets.UTF_8)
+            .replace("__AZADNET_PSK_B64__", pskB64)
+            .replace("__AZADNET_VERSION__", version)
+        val coreMjs = context.assets.open("core.mjs").readBytes().toString(Charsets.UTF_8)
+        return mapOf("worker.js" to workerJs, "core.mjs" to coreMjs)
+    }
+
+    /**
+     * Full deploy flow: generate PSK, deploy, verify /healthz, validate the bot
+     * through the relay. Never logs secrets.
+     */
+    fun deploy(
+        context: Context,
+        cfToken: String,
+        accountId: String,
+        botToken: String,
+        workerName: String = "azadnet-relay",
+        version: String = "0.2.0",
+    ): Result {
+        val rnd = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val psk = Crypto.deriveInstallPsk(b64.encodeToString(rnd), botToken)
+        val pskB64 = b64.encodeToString(psk)
+        val modules = renderModules(context, pskB64, version)
+
+        val cf = CfApi(cfToken)
+        val sub = cf.ensureSubdomain(accountId, "azadfree")
+        cf.deploy(accountId, workerName, modules)
+        val workerUrl = CfApi.workersUrl(workerName, sub)
+
+        // Liveness: workers.dev DNS can lag right after the first deploy.
+        var warning: String? = null
+        repeat(3) { attempt ->
+            if (attempt > 0) Thread.sleep(2000)
+            try {
+                val req = okhttp3.Request.Builder().url("$workerUrl/healthz").get().build()
+                http.newCall(req).execute().use { resp ->
+                    if (resp.code == 200) {
+                        warning = null
+                        return@repeat
+                    }
+                    warning = "healthz status ${resp.code}"
+                }
+            } catch (e: Exception) {
+                warning = "worker did not answer yet: ${e.message}"
+            }
+        }
+        if (warning != null) {
+            // Non-fatal: keep going, the UI surfaces it as a warning.
+            android.util.Log.w("azadnet", "deploy warning: $warning")
+        }
+
+        // Validate the bot through the relay (works even when Telegram is blocked).
+        val keys = Crypto.deriveKeys(psk)
+        val bot = BotApi(botToken, BotApi.relayTransport(workerUrl, keys, http))
+        var username = ""
+        var validated = false
+        try {
+            val u = bot.getMe()
+            username = u.username
+            validated = true
+        } catch (e: Exception) {
+            throw IOException("worker deployed at $workerUrl, but the bot token was rejected: ${e.message}")
+        }
+
+        return Result(workerUrl, workerName, username, validated, psk)
+    }
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AzadNet</string>
+    <string name="notif_channel">VPN</string>
+    <string name="notif_title">AzadNet is connected</string>
+    <string name="notif_text">Your traffic is encrypted through your Worker.</string>
+</resources>
