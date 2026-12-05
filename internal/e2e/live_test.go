@@ -130,7 +130,9 @@ func TestLiveTunnelAndRelay(t *testing.T) {
 		t.Fatalf("tunnel open example.com: %v", err)
 	}
 	defer conn.Close()
-	_, _ = conn.Write([]byte("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"))
+	if _, err := conn.Write([]byte("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")); err != nil {
+		t.Fatalf("tunnel write: %v", err)
+	}
 	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	httpResp, err := io.ReadAll(conn)
 	if err != nil {

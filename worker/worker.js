@@ -220,9 +220,13 @@ async function runSession(ws, k) {
           const socket = connect({ hostname: target.host, port: target.port });
           const writer = socket.writable.getWriter();
           sessions.set(f.sid, { socket, writer });
+          // Surface connect failures as ERR instead of hanging the client:
+          // only confirm OPEN once the TCP connection is actually established.
+          await socket.opened;
           queue([{ type: FRAME.OK, sid: f.sid }]);
           pump(f.sid, socket);
         } catch (e) {
+          sessions.delete(f.sid);
           queue([
             {
               type: FRAME.ERR,
@@ -238,8 +242,15 @@ async function runSession(ws, k) {
         if (!s) return;
         try {
           await s.writer.write(f.payload.slice());
-        } catch {
-          /* socket closed under us */
+        } catch (e) {
+          // Don't swallow write errors silently: tell the peer the stream died.
+          queue([
+            {
+              type: FRAME.ERR,
+              sid: f.sid,
+              payload: enc.encode(String((e && e.message) || e)),
+            },
+          ]);
         }
         return;
       }
