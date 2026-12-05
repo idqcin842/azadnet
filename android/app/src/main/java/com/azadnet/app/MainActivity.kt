@@ -41,6 +41,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,7 +98,15 @@ private fun AzadApp(dark: Boolean, onToggleDark: () -> Unit) {
 
     var lang by remember { mutableStateOf(AppState.config.lang) }
     var screen by remember {
-        mutableStateOf(if (AppState.config.configured) Screen.Connect else Screen.Welcome)
+        mutableStateOf(
+            when {
+                AppState.config.configured -> Screen.Connect
+                AppState.config.cfTokenEnc.isNotEmpty() && AppState.config.botTokenEnc.isNotEmpty() -> Screen.Deploy
+                AppState.config.cfTokenEnc.isNotEmpty() -> Screen.Bot
+                AppState.config.cfDraftEnc.isNotEmpty() -> Screen.Cf
+                else -> Screen.Welcome
+            }
+        )
     }
     var snackbar by remember { mutableStateOf<String?>(null) }
     val t: (String) -> String = { key -> Strings.t(lang, key) }
@@ -241,9 +250,17 @@ private fun CfScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var token by remember { mutableStateOf("") }
+    var token by remember {
+        mutableStateOf(try { AppState.store.unseal(AppState.config.cfDraftEnc) } catch (e: Exception) { "" })
+    }
     var loading by remember { mutableStateOf(false) }
     var showToken by remember { mutableStateOf(false) }
+
+    // Persist the draft so the wizard resumes exactly here after a restart.
+    LaunchedEffect(token) {
+        kotlinx.coroutines.delay(600)
+        AppState.updateConfig { it.cfDraftEnc = if (token.isEmpty()) "" else AppState.store.seal(token) }
+    }
 
     Text(t("cf_title"), style = typography.headlineSmall, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(8.dp))
@@ -269,6 +286,7 @@ private fun CfScreen(
             scope.launch {
                 try {
                     AppState.setupCloudflare(token)
+                    AppState.updateConfig { it.cfDraftEnc = "" }
                     busy(t("ok_cf"))
                     onDone()
                 } catch (e: Exception) {
@@ -294,9 +312,17 @@ private fun BotScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var token by remember { mutableStateOf("") }
+    var token by remember {
+        mutableStateOf(try { AppState.store.unseal(AppState.config.botDraftEnc) } catch (e: Exception) { "" })
+    }
     var loading by remember { mutableStateOf(false) }
     var showToken by remember { mutableStateOf(false) }
+
+    // Persist the draft so the wizard resumes exactly here after a restart.
+    LaunchedEffect(token) {
+        kotlinx.coroutines.delay(600)
+        AppState.updateConfig { it.botDraftEnc = if (token.isEmpty()) "" else AppState.store.seal(token) }
+    }
 
     Text(t("bot_title"), style = typography.headlineSmall, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(8.dp))
@@ -325,6 +351,7 @@ private fun BotScreen(
             scope.launch {
                 try {
                     val (validated, _) = AppState.setupBot(token)
+                    AppState.updateConfig { it.botDraftEnc = "" }
                     notify(if (validated) t("ok_bot") else t("err_bot_pending"))
                     onDone()
                 } catch (e: Exception) {
@@ -595,12 +622,12 @@ private fun TokenField(
 
 @Composable
 private fun SummaryRow(label: String, value: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label, style = typography.bodyMedium)
-        Text(value, style = typography.bodyMedium, fontWeight = FontWeight.Medium)
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(label, style = typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(
+            value, style = typography.bodyMedium, fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End, modifier = Modifier.weight(1f),
+        )
     }
 }
 

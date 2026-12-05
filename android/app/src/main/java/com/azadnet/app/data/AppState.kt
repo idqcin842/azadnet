@@ -47,6 +47,10 @@ object AppState {
             } catch (e: Exception) {
                 null
             }
+            // The service may already be running (e.g. the app was reopened).
+            if (com.azadnet.app.vpn.AzadVpnService.isRunning && config.configured) {
+                _status.value = Status.Connected()
+            }
         }
     }
 

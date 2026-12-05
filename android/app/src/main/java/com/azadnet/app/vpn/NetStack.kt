@@ -168,6 +168,11 @@ class NetStack(
                 out[rdPos + 2] = ((fake ushr 8) and 0xFF).toByte()
                 out[rdPos + 3] = (fake and 0xFF).toByte()
             }
+            if (type == 28 && rdLen == 16 && rdPos + 16 <= out.size) {
+                // AAAA: answer :: so clients fail over to the (faked) A record
+                // instantly instead of trying real IPv6 outside the tunnel.
+                for (i in 0 until 16) out[rdPos + i] = 0
+            }
             pos = rdPos + rdLen
         }
         return out

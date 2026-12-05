@@ -29,6 +29,8 @@ class Store(context: Context) {
         var cfTokenEnc: String = "",
         var botTokenEnc: String = "",
         var pskEnc: String = "",
+        var cfDraftEnc: String = "",
+        var botDraftEnc: String = "",
     ) {
         val configured: Boolean get() = workerUrl.isNotEmpty()
     }
@@ -89,6 +91,8 @@ class Store(context: Context) {
                 cfTokenEnc = o.optString("cf_token_enc"),
                 botTokenEnc = o.optString("bot_token_enc"),
                 pskEnc = o.optString("psk_enc"),
+                cfDraftEnc = o.optString("cf_draft_enc"),
+                botDraftEnc = o.optString("bot_draft_enc"),
             )
         } catch (e: Exception) {
             Config()
@@ -107,6 +111,8 @@ class Store(context: Context) {
             .put("cf_token_enc", c.cfTokenEnc)
             .put("bot_token_enc", c.botTokenEnc)
             .put("psk_enc", c.pskEnc)
+            .put("cf_draft_enc", c.cfDraftEnc)
+            .put("bot_draft_enc", c.botDraftEnc)
         file.writeText(o.toString(2), Charsets.UTF_8)
     }
 

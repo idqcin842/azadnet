@@ -46,7 +46,7 @@ class TunnelClient(
     var onTransportClosed: ((String?) -> Unit)? = null
 
     private val webSocket: WebSocket = httpClient.newWebSocket(
-        Request.Builder().url(wsUrl).build(),
+        Request.Builder().url(normalizeWs(wsUrl)).build(),
         object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 handle(bytes.toByteArray())
@@ -137,6 +137,15 @@ class TunnelClient(
             sessions.clear()
         }
     }
+
+    companion object {
+        /** OkHttp websockets want ws/wss URLs. */
+        fun normalizeWs(url: String): String = when {
+            url.startsWith("https://") -> "wss://" + url.removePrefix("https://")
+            url.startsWith("http://") -> "ws://" + url.removePrefix("http://")
+            else -> url
+        }
+    }
 }
 
 /**
@@ -145,7 +154,6 @@ class TunnelClient(
  */
 class TunnelSession internal constructor(private val client: TunnelClient) : Closeable {
 
-    private val counter = java.util.concurrent.atomic.AtomicInteger(1)
     val sid: Int = nextSid()
 
     companion object {

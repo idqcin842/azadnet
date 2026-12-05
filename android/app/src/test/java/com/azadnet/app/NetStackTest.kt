@@ -124,6 +124,29 @@ class NetStackTest {
         assertEquals("198.18", Packet.ipToString(fakeIp).split(".").take(2).joinToString("."))
     }
 
+    @Test
+    fun dnsAaaaAnswersAreZeroed() {
+        val h = Harness()
+        val qname = byteArrayOf(7) + "example".toByteArray() + byteArrayOf(3) + "com".toByteArray() + byteArrayOf(0)
+        val question = qname + byteArrayOf(0, 28, 0, 1) // AAAA IN
+        val rdata = ByteArray(16) { 1 } // some real-looking IPv6
+        val answer = byteArrayOf(0xC0.toByte(), 0x0C, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16) + rdata
+        val msg = byteArrayOf(0, 1, 0x81.toByte(), 0x80.toByte(), 0, 1, 0, 1, 0, 0, 0, 0) + question + answer
+        val out = h.stack.rewriteDnsARecords(msg)
+        // The AAAA rdata must be zeroed (::) so clients fail over to IPv4.
+        assertTrue(out.copyOfRange(out.size - 16, out.size).all { it == 0.toByte() })
+    }
+
+    @Test
+    fun ipv6PacketsAreDropped() {
+        val h = Harness()
+        // A minimal IPv6 header (version nibble 6) — must be silently dropped.
+        val raw = ByteArray(40).also { it[0] = 0x60 }
+        h.stack.handlePacket(raw)
+        Thread.sleep(150)
+        assertTrue(h.out.isEmpty())
+    }
+
     private fun <T> waitFor(target: T, timeoutMs: Long = 3000, cond: (T) -> Boolean): T {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {

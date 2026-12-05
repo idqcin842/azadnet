@@ -48,6 +48,7 @@ class AzadVpnService : VpnService() {
 
     private fun run() {
         try {
+            isRunning = true
             val psk = AppState.psk ?: throw IOException("not configured (no key)")
             val workerUrl = AppState.config.workerUrl
             if (workerUrl.isEmpty()) throw IOException("not configured (no worker)")
@@ -59,12 +60,15 @@ class AzadVpnService : VpnService() {
             val client = TunnelClient(psk, wsUrl, protectedClient())
             tunnel = client
 
-            // 2. Establish the TUN interface.
+            // 2. Establish the TUN interface. Route BOTH families: IPv4 is
+            // tunnelled; IPv6 packets are captured and dropped so nothing
+            // leaks outside the tunnel (apps fall back to IPv4 instantly).
             val builder = Builder()
                 .setSession("AzadNet")
                 .setMtu(1500)
                 .addAddress(DEVICE_IP, 32)
                 .addRoute("0.0.0.0", 0)
+                .addRoute("::", 0)
                 .addDnsServer(DNS_SERVER)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setBlocking(true)
@@ -144,6 +148,7 @@ class AzadVpnService : VpnService() {
     }
 
     private fun shutdown() {
+        isRunning = false
         try {
             tunnel?.close()
         } catch (ignored: Exception) {
@@ -204,5 +209,9 @@ class AzadVpnService : VpnService() {
         private const val NOTIF_ID = 42
         private const val DEVICE_IP = "10.111.222.2"
         private const val DNS_SERVER = "8.8.8.8"
+
+        /** True while the VPN loop is alive — lets the UI resume its state. */
+        @Volatile
+        var isRunning = false
     }
 }

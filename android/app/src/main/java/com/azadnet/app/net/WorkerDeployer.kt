@@ -49,7 +49,7 @@ object WorkerDeployer {
         accountId: String,
         botToken: String,
         workerName: String = "azadnet-relay",
-        version: String = "0.2.1",
+        version: String = "0.2.2",
     ): Result {
         val rnd = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val psk = Crypto.deriveInstallPsk(b64.encodeToString(rnd), botToken)
