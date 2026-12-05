@@ -21,7 +21,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -125,28 +124,13 @@ func TestLiveTunnelAndRelay(t *testing.T) {
 	cl := tunnel.New(ws, psk)
 	defer cl.Close()
 
-	conn, err := cl.Open("example.com:80")
-	if err != nil {
-		t.Fatalf("tunnel open example.com: %v", err)
-	}
-	defer conn.Close()
-	if _, err := conn.Write([]byte("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")); err != nil {
-		t.Fatalf("tunnel write: %v", err)
-	}
-	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
-	httpResp, err := io.ReadAll(conn)
-	if err != nil {
-		t.Fatalf("read http: %v", err)
-	}
-	t.Logf("example.com response: %d bytes", len(httpResp))
-	if !bytes.Contains(httpResp, []byte("HTTP/1.1 200")) || !bytes.Contains(httpResp, []byte("Example Domain")) {
-		t.Fatalf("unexpected HTTP response through tunnel:\n%s", httpResp)
-	}
-
-	// ---------------------------------------------------------- 2) TLS through the tunnel with the real bot token
+	// ---------------------------------------------------------- 1) TLS through the tunnel with the real bot token
+	// api.telegram.org is NOT Cloudflare-proxied (raw TCP to Cloudflare IP
+	// ranges is blocked by the Workers runtime), so this proves real end-to-end
+	// data exchange between the tunnel and Telegram itself.
 	conn2, err := cl.Open("api.telegram.org:443")
 	if err != nil {
-		t.Fatalf("tunnel open api.telegram.org: %v", err)
+		t.Fatalf("tunnel open api.telegram.org:443: %v", err)
 	}
 	defer conn2.Close()
 	tlsConn := tls.Client(conn2, &tls.Config{ServerName: "api.telegram.org"})
@@ -154,7 +138,9 @@ func TestLiveTunnelAndRelay(t *testing.T) {
 	if err := tlsConn.Handshake(); err != nil {
 		t.Fatalf("tls handshake through tunnel: %v", err)
 	}
-	_, _ = tlsConn.Write([]byte("GET /bot" + botToken + "/getMe HTTP/1.1\r\nHost: api.telegram.org\r\nConnection: close\r\n\r\n"))
+	if _, err := tlsConn.Write([]byte("GET /bot" + botToken + "/getMe HTTP/1.1\r\nHost: api.telegram.org\r\nConnection: close\r\n\r\n")); err != nil {
+		t.Fatalf("tls write: %v", err)
+	}
 	tgResp, err := io.ReadAll(tlsConn)
 	if err != nil {
 		t.Fatalf("read telegram: %v", err)
@@ -164,7 +150,7 @@ func TestLiveTunnelAndRelay(t *testing.T) {
 		t.Fatalf("getMe through tunnel failed:\n%s", tgResp)
 	}
 
-	// ---------------------------------------------------------- 3) the app's sealed /api/tg relay
+	// ---------------------------------------------------------- 2) the app's sealed /api/tg relay
 	payload, _ := json.Marshal(map[string]any{
 		"token":  botToken,
 		"method": "getMe",
@@ -203,8 +189,30 @@ func TestLiveTunnelAndRelay(t *testing.T) {
 	}
 	t.Logf("relay getMe username: @%s", env.Result.Username)
 
-	if !strings.Contains(string(tgResp), env.Result.Username) {
+	if !bytes.Contains(tgResp, []byte(env.Result.Username)) {
 		t.Fatalf("username mismatch between direct and relay paths")
 	}
-	t.Log("LIVE E2E OK: tunnel carries real traffic (HTTP + TLS + Telegram relay)")
+
+	// ---------------------------------------------------------- 3) raw HTTP through the tunnel
+	// github.com is NOT Cloudflare-proxied (raw TCP to Cloudflare IP ranges is
+	// blocked by the Workers runtime) — port 80 answers with a redirect.
+	conn, err := cl.Open("github.com:80")
+	if err != nil {
+		t.Fatalf("tunnel open github.com: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte("GET / HTTP/1.1\r\nHost: github.com\r\nConnection: close\r\n\r\n")); err != nil {
+		t.Fatalf("tunnel write: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	httpResp, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("read http: %v", err)
+	}
+	t.Logf("github.com response: %d bytes", len(httpResp))
+	if !bytes.Contains(httpResp, []byte("HTTP/1.1 ")) {
+		t.Fatalf("unexpected HTTP response through tunnel:\n%s", httpResp)
+	}
+
+	t.Log("LIVE E2E OK: tunnel carries real traffic (TLS+Telegram + relay + HTTP)")
 }

@@ -59,6 +59,15 @@ android {
         }
     }
 
+    testOptions {
+        unitTests.all {
+            testLogging {
+                showStandardStreams = true
+                events("passed", "failed")
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
