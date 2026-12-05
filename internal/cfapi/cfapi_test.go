@@ -3,6 +3,7 @@ package cfapi
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -62,8 +63,14 @@ func TestVerifyFailure(t *testing.T) {
 }
 
 func TestDeployMultipart(t *testing.T) {
-	var gotScript, gotMeta string
+	var gotScript, gotMeta, gotSub string
 	c, _ := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/workers/scripts/azadnet-test/subdomain") {
+			body, _ := io.ReadAll(r.Body)
+			gotSub = string(body)
+			w.Write([]byte(okEnvelope(map[string]bool{"enabled": true})))
+			return
+		}
 		if r.Method != http.MethodPut || !strings.HasSuffix(r.URL.Path, "/workers/scripts/azadnet-test") {
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		}
@@ -97,6 +104,9 @@ func TestDeployMultipart(t *testing.T) {
 	}
 	if !strings.Contains(gotScript, "export default") {
 		t.Fatalf("script=%s", gotScript)
+	}
+	if !strings.Contains(gotSub, `"enabled":true`) {
+		t.Fatalf("subdomain enable body=%s", gotSub)
 	}
 }
 

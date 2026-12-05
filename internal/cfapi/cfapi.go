@@ -192,7 +192,21 @@ func (c *Client) Deploy(ctx context.Context, accountID, name string, modules map
 		nil, &buf, w.FormDataContentType()); err != nil {
 		return "", err
 	}
+	// Raw uploads do NOT register the {name}.{subdomain}.workers.dev route;
+	// without it the script answers 404 "There is nothing here yet"
+	// (wrangler/CLI do this in a separate call — we must too).
+	if err := c.EnableWorkersDev(ctx, accountID, name); err != nil {
+		return "", err
+	}
 	return "", nil
+}
+
+// EnableWorkersDev turns on the workers.dev route for the script.
+func (c *Client) EnableWorkersDev(ctx context.Context, accountID, name string) error {
+	body, _ := json.Marshal(map[string]bool{"enabled": true, "previews_enabled": false})
+	_, err := c.do(ctx, http.MethodPost, "/accounts/"+accountID+"/workers/scripts/"+url.PathEscape(name)+"/subdomain",
+		nil, bytes.NewReader(body), "application/json")
+	return err
 }
 
 // Delete removes a Worker script.

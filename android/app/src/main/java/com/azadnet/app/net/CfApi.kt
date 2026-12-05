@@ -86,6 +86,16 @@ class CfApi(private val token: String) {
             )
         }
         call("PUT", "/accounts/$accountId/workers/scripts/$name", mb.build())
+
+        // Raw uploads do NOT register the {name}.{subdomain}.workers.dev route;
+        // without it the script answers 404 "There is nothing here yet".
+        // (Wrangler/CLI do this in a separate call — we must too.)
+        val subBody = JSONObject()
+            .put("enabled", true)
+            .put("previews_enabled", false)
+            .toString()
+            .toRequestBody("application/json".toMediaType())
+        call("POST", "/accounts/$accountId/workers/scripts/$name/subdomain", subBody)
     }
 
     fun delete(accountId: String, name: String) {

@@ -49,7 +49,7 @@ object WorkerDeployer {
         accountId: String,
         botToken: String,
         workerName: String = "azadnet-relay",
-        version: String = "0.2.0",
+        version: String = "0.2.1",
     ): Result {
         val rnd = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val psk = Crypto.deriveInstallPsk(b64.encodeToString(rnd), botToken)
@@ -62,25 +62,30 @@ object WorkerDeployer {
         val workerUrl = CfApi.workersUrl(workerName, sub)
 
         // Liveness: workers.dev DNS can lag right after the first deploy.
+        var healthy = false
         var warning: String? = null
-        repeat(3) { attempt ->
+        for (attempt in 0 until 3) {
             if (attempt > 0) Thread.sleep(2000)
             try {
                 val req = okhttp3.Request.Builder().url("$workerUrl/healthz").get().build()
                 http.newCall(req).execute().use { resp ->
                     if (resp.code == 200) {
+                        healthy = true
                         warning = null
-                        return@repeat
+                    } else {
+                        warning = "healthz status ${resp.code}"
                     }
-                    warning = "healthz status ${resp.code}"
                 }
             } catch (e: Exception) {
                 warning = "worker did not answer yet: ${e.message}"
             }
+            if (healthy) break
         }
-        if (warning != null) {
-            // Non-fatal: keep going, the UI surfaces it as a warning.
-            android.util.Log.w("azadnet", "deploy warning: $warning")
+        if (!healthy) {
+            throw IOException(
+                "the Worker was deployed but is not answering at $workerUrl ($warning). " +
+                    "If your network blocks workers.dev, connect a VPN or proxy and tap Deploy now again."
+            )
         }
 
         // Validate the bot through the relay (works even when Telegram is blocked).
