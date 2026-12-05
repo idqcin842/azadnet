@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>AzadNet</title>
+  <link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="%2365558F" d="M12 2 4 6v6c0 5 3.4 9.7 8 10 4.6-.3 8-5 8-10V6l-8-4zm0 4.5 4 2v3.4c0 3.2-1.8 6.1-4 6.6-2.2-.5-4-3.4-4-6.6V8.5l4-2z"/></svg>'>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body data-theme="light">
+  <header class="top-bar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.7 8 10 4.6-.3 8-5 8-10V6l-8-4zm0 4.5 4 2v3.4c0 3.2-1.8 6.1-4 6.6-2.2-.5-4-3.4-4-6.6V8.5l4-2z"/></svg>
+      <span class="brand-name">AzadNet</span>
+    </div>
+    <div class="top-actions">
+      <button id="theme-btn" class="btn tonal sm" type="button" data-i18n="theme">Theme</button>
+      <button id="lang-btn" class="btn tonal sm" type="button">فارسی</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <nav class="stepper" id="stepper" aria-label="Setup">
+      <ol>
+        <li class="step" data-step="welcome"><span class="step-indicator">1</span><span class="step-label" data-i18n="step_welcome">Welcome</span></li>
+        <li class="step" data-step="cf"><span class="step-indicator">2</span><span class="step-label" data-i18n="step_cf">Cloudflare</span></li>
+        <li class="step" data-step="bot"><span class="step-indicator">3</span><span class="step-label" data-i18n="step_bot">Telegram bot</span></li>
+        <li class="step" data-step="deploy"><span class="step-indicator">4</span><span class="step-label" data-i18n="step_deploy">Deploy</span></li>
+        <li class="step" data-step="link"><span class="step-indicator">5</span><span class="step-label" data-i18n="step_link">Link bot</span></li>
+        <li class="step" data-step="connect"><span class="step-indicator">6</span><span class="step-label" data-i18n="step_connect">Connect</span></li>
+      </ol>
+    </nav>
+
+    <div class="content">
+
+      <!-- ============ WELCOME ============ -->
+      <section class="panel" id="panel-welcome">
+        <h1 class="display" data-i18n="welcome_title">A free internet, through Telegram + Cloudflare</h1>
+        <p class="body lg" data-i18n="welcome_body">AzadNet turns a Cloudflare Worker you deploy yourself into an encrypted relay, and uses your Telegram bot as the secure key to it. No account, no server to rent — just your own two tokens.</p>
+        <div class="cards three">
+          <div class="card feature">
+            <div class="feature-icon">🔐</div>
+            <h3 class="title" data-i18n="welcome_f1_t">End-to-end encrypted</h3>
+            <p class="body" data-i18n="welcome_f1_d">Every byte between you and the Worker is sealed with AES-256-GCM. Even Cloudflare's edge only moves ciphertext.</p>
+          </div>
+          <div class="card feature">
+            <div class="feature-icon">⚡</div>
+            <h3 class="title" data-i18n="welcome_f2_t">Two-minute setup</h3>
+            <p class="body" data-i18n="welcome_f2_d">Paste your Cloudflare token — the app creates and deploys the Worker for you, automatically.</p>
+          </div>
+          <div class="card feature">
+            <div class="feature-icon">🤖</div>
+            <h3 class="title" data-i18n="welcome_f3_t">Your bot, your key</h3>
+            <p class="body" data-i18n="welcome_f3_d">A Telegram bot you own gates access and sends you connection alerts.</p>
+          </div>
+        </div>
+        <div class="row gap">
+          <button class="btn filled lg" id="start-btn" type="button" data-i18n="get_started">Get started</button>
+          <button class="btn text lg" id="skip-btn" type="button" data-i18n="already_setup">Already set up? Connect</button>
+        </div>
+      </section>
+
+      <!-- ============ CLOUDFLARE ============ -->
+      <section class="panel hidden" id="panel-cf">
+        <h2 class="headline" data-i18n="cf_title">Connect your Cloudflare account</h2>
+        <p class="body" data-i18n="cf_body">AzadNet deploys its relay Worker into your own Cloudflare account. For that it needs an API token with a single permission: Workers Scripts (Edit).</p>
+
+        <div class="card alert info">
+          <div class="alert-icon">ℹ️</div>
+          <div>
+            <h4 class="title sm" data-i18n="cf_how_title">How to create the token</h4>
+            <ol class="body list">
+              <li data-i18n="cf_how_1">Click “Create Cloudflare token” below — the form opens with all permissions pre-filled.</li>
+              <li data-i18n="cf_how_2">Review the summary (it must show: Account · Workers Scripts · Edit) and click Continue to summary → Create Token.</li>
+              <li data-i18n="cf_how_3">Copy the token (it is shown only once) and paste it here.</li>
+            </ol>
+            <a class="btn filled" id="cf-token-link" href="#" target="_blank" rel="noopener" data-i18n="cf_create_token">Create Cloudflare token</a>
+          </div>
+        </div>
+
+        <div class="card alert warn">
+          <div class="alert-icon">⚠️</div>
+          <div>
+            <h4 class="title sm" data-i18n="cf_warn_title">Keep the token safe</h4>
+            <p class="body" data-i18n="cf_warn_body">This token can only manage Workers scripts — nothing else. Still, treat it like a password: never share it, and revoke it after setup if you like (the Worker keeps working without it).</p>
+          </div>
+        </div>
+
+        <div class="field outlined">
+          <input id="cf-token-input" type="password" autocomplete="off" placeholder=" " data-i18n-placeholder="cf_token_ph">
+          <label for="cf-token-input" data-i18n="cf_token_label">Cloudflare API token</label>
+          <button class="reveal" type="button" data-reveal="cf-token-input" aria-label="Show">👁</button>
+        </div>
+        <div class="row gap">
+          <button class="btn filled" id="cf-validate-btn" type="button" data-i18n="validate_continue">Validate &amp; continue</button>
+          <button class="btn text" id="cf-back-btn" type="button" data-i18n="back">Back</button>
+        </div>
+      </section>
+
+      <!-- ============ BOT ============ -->
+      <section class="panel hidden" id="panel-bot">
+        <h2 class="headline" data-i18n="bot_title">Create your Telegram bot</h2>
+        <p class="body" data-i18n="bot_body">The bot is your identity inside AzadNet: it unlocks the relay and notifies you when a device connects. You create it once, in Telegram, with BotFather.</p>
+
+        <div class="card alert info">
+          <div class="alert-icon">🤖</div>
+          <div>
+            <h4 class="title sm" data-i18n="bot_how_title">Step by step</h4>
+            <ol class="body list">
+              <li data-i18n="bot_how_1">Open Telegram and start a chat with @BotFather.</li>
+              <li data-i18n="bot_how_2">Send the command /newbot and choose a name and username for your bot.</li>
+              <li data-i18n="bot_how_3">BotFather replies with the bot token — copy it and paste it below.</li>
+            </ol>
+            <a class="btn tonal" href="https://t.me/BotFather" target="_blank" rel="noopener" data-i18n="bot_open_botfather">Open @BotFather</a>
+          </div>
+        </div>
+
+        <div class="card alert warn">
+          <div class="alert-icon">⚠️</div>
+          <div>
+            <h4 class="title sm" data-i18n="bot_warn_title">Important warnings</h4>
+            <ul class="body list">
+              <li data-i18n="bot_warn_1">Never share your bot token — anyone with it controls your bot. AzadNet stores it encrypted on this device only.</li>
+              <li data-i18n="bot_warn_2">Use a dedicated bot for AzadNet, not a bot that runs other services.</li>
+              <li data-i18n="bot_warn_3">Automated traffic can trigger Telegram rate limits (FLOOD_WAIT). The app paces itself, but heavy use may slow down.</li>
+              <li data-i18n="bot_warn_4">Circumvention tools may be restricted in your country. Understand your local laws before use.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="field outlined">
+          <input id="bot-token-input" type="password" autocomplete="off" placeholder=" " data-i18n-placeholder="bot_token_ph">
+          <label for="bot-token-input" data-i18n="bot_token_label">Telegram bot token</label>
+          <button class="reveal" type="button" data-reveal="bot-token-input" aria-label="Show">👁</button>
+        </div>
+        <div class="row gap">
+          <button class="btn filled" id="bot-validate-btn" type="button" data-i18n="validate_continue">Validate &amp; continue</button>
+          <button class="btn text" id="bot-back-btn" type="button" data-i18n="back">Back</button>
+        </div>
+      </section>
+
+      <!-- ============ DEPLOY ============ -->
+      <section class="panel hidden" id="panel-deploy">
+        <h2 class="headline" data-i18n="deploy_title">Deploy your relay</h2>
+        <p class="body" data-i18n="deploy_body">One click: AzadNet generates your personal encryption key, builds the Worker and deploys it to Cloudflare. The key never leaves this device in readable form.</p>
+
+        <div class="card summary" id="deploy-summary">
+          <div class="list-item"><span class="label" data-i18n="summary_account">Cloudflare account</span><span class="value" id="sum-account">—</span></div>
+          <div class="list-item"><span class="label" data-i18n="summary_bot">Telegram bot</span><span class="value" id="sum-bot">—</span></div>
+          <div class="list-item"><span class="label" data-i18n="summary_worker">Worker name</span><span class="value" id="sum-worker">azadnet-relay</span></div>
+        </div>
+
+        <div class="progress-track hidden" id="deploy-progress"><div class="progress-bar"></div></div>
+        <div class="card alert success hidden" id="deploy-success">
+          <div class="alert-icon">✅</div>
+          <div>
+            <h4 class="title sm" data-i18n="deploy_ok_title">Worker deployed</h4>
+            <p class="body" data-i18n="deploy_ok_body">Your private relay is live:</p>
+            <code class="code" id="worker-url">—</code>
+            <button class="btn tonal sm" id="copy-worker-btn" type="button" data-i18n="copy">Copy</button>
+          </div>
+        </div>
+        <div class="card alert error hidden" id="deploy-error">
+          <div class="alert-icon">❌</div>
+          <div><h4 class="title sm" data-i18n="deploy_fail_title">Deployment failed</h4><p class="body" id="deploy-error-msg"></p></div>
+        </div>
+
+        <div class="row gap">
+          <button class="btn filled" id="deploy-btn" type="button" data-i18n="deploy_now">Deploy now</button>
+          <button class="btn text" id="deploy-back-btn" type="button" data-i18n="back">Back</button>
+          <button class="btn text hidden" id="deploy-next-btn" type="button" data-i18n="continue">Continue</button>
+        </div>
+      </section>
+
+      <!-- ============ LINK ============ -->
+      <section class="panel hidden" id="panel-link">
+        <h2 class="headline" data-i18n="link_title">Link your bot</h2>
+        <p class="body" data-i18n="link_body">Finally, prove the bot is yours: open your bot in Telegram, press Start (/start), then come back here and press the button below.</p>
+
+        <div class="card alert info">
+          <div class="alert-icon">💬</div>
+          <div>
+            <h4 class="title sm" data-i18n="link_how_title">What happens next</h4>
+            <ul class="body list">
+              <li data-i18n="link_how_1">AzadNet finds your chat with the bot and links it to this installation.</li>
+              <li data-i18n="link_how_2">Your bot will send connection alerts to that chat.</li>
+              <li data-i18n="link_how_3">No phone number or account ever leaves your device.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card alert success hidden" id="link-success">
+          <div class="alert-icon">✅</div>
+          <div><h4 class="title sm" data-i18n="link_ok_title">Bot linked</h4><p class="body" id="link-ok-msg"></p></div>
+        </div>
+        <div class="card alert error hidden" id="link-error">
+          <div class="alert-icon">❌</div>
+          <div><h4 class="title sm" data-i18n="link_fail_title">Not linked yet</h4><p class="body" id="link-error-msg"></p></div>
+        </div>
+
+        <div class="row gap">
+          <button class="btn filled" id="link-btn" type="button" data-i18n="link_check">Check for /start</button>
+          <button class="btn text" id="link-skip-btn" type="button" data-i18n="skip_later">Skip for now</button>
+        </div>
+      </section>
+
+      <!-- ============ CONNECT ============ -->
+      <section class="panel hidden" id="panel-connect">
+        <h2 class="headline" data-i18n="connect_title">You are ready</h2>
+        <div class="connect-hero">
+          <div class="status-chip" id="status-chip" data-state="off"><span class="dot"></span><span id="status-text" data-i18n="status_off">Not connected</span></div>
+          <button class="btn filled xl" id="connect-btn" type="button" data-i18n="connect">Connect</button>
+        </div>
+
+        <div class="cards two">
+          <div class="card">
+            <h3 class="title" data-i18n="connect_socks_title">Local SOCKS5 proxy</h3>
+            <code class="code" id="socks-addr">127.0.0.1:1080</code>
+            <p class="body" data-i18n="connect_socks_body">Point your browser or apps at this proxy. For quick browsing, set your system proxy to it or use a proxy-switching extension.</p>
+            <button class="btn tonal sm" id="copy-socks-btn" type="button" data-i18n="copy">Copy</button>
+          </div>
+          <div class="card">
+            <h3 class="title" data-i18n="connect_stats_title">Session</h3>
+            <div class="list-item"><span class="label" data-i18n="stat_worker">Relay</span><span class="value" id="stat-worker">—</span></div>
+            <div class="list-item"><span class="label" data-i18n="stat_bot">Bot</span><span class="value" id="stat-bot">—</span></div>
+            <div class="list-item"><span class="label" data-i18n="stat_sessions">Active connections</span><span class="value" id="stat-sessions">0</span></div>
+            <div class="list-item"><span class="label" data-i18n="stat_traffic">Traffic</span><span class="value" id="stat-traffic">0 ↑ / 0 ↓</span></div>
+          </div>
+        </div>
+
+        <div class="row gap">
+          <button class="btn text" id="settings-btn" type="button" data-i18n="settings">Settings</button>
+          <button class="btn text" id="redo-btn" type="button" data-i18n="run_setup_again">Run setup again</button>
+        </div>
+      </section>
+
+      <!-- ============ SETTINGS ============ -->
+      <section class="panel hidden" id="panel-settings">
+        <h2 class="headline" data-i18n="settings_title">Settings</h2>
+        <div class="card summary">
+          <div class="list-item"><span class="label" data-i18n="settings_lang">Language</span>
+            <select id="lang-select" class="select">
+              <option value="en">English</option>
+              <option value="fa">فارسی</option>
+            </select>
+          </div>
+          <div class="list-item"><span class="label" data-i18n="settings_socks">SOCKS5 listen address</span>
+            <input id="socks-input" class="input-inline" type="text" value="127.0.0.1:1080">
+          </div>
+          <div class="list-item"><span class="label" data-i18n="settings_theme">Theme</span>
+            <select id="theme-select" class="select">
+              <option value="light" data-i18n="theme_light">Light</option>
+              <option value="dark" data-i18n="theme_dark">Dark</option>
+            </select>
+          </div>
+        </div>
+        <div class="row gap">
+          <button class="btn filled" id="settings-save-btn" type="button" data-i18n="save">Save</button>
+          <button class="btn text" id="settings-back-btn" type="button" data-i18n="back">Back</button>
+          <button class="btn text danger" id="reset-btn" type="button" data-i18n="reset_everything">Reset everything</button>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <div class="snackbar" id="snackbar" role="status"></div>
+
+  <dialog class="dialog" id="confirm-dialog">
+    <h3 class="title" id="dialog-title"></h3>
+    <p class="body" id="dialog-body"></p>
+    <div class="row gap end">
+      <button class="btn text" id="dialog-cancel" type="button" data-i18n="cancel">Cancel</button>
+      <button class="btn filled danger" id="dialog-ok" type="button" data-i18n="confirm">Confirm</button>
+    </div>
+  </dialog>
+
+  <script src="/i18n.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

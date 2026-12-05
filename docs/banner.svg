@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" font-family="Segoe UI, Roboto, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#211342"/>
+      <stop offset="0.55" stop-color="#4f378b"/>
+      <stop offset="1" stop-color="#65558f"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e9ddff"/>
+      <stop offset="1" stop-color="#cfbcff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="300" fill="url(#bg)"/>
+  <g transform="translate(90,70)">
+    <path d="M80 0 0 30v45c0 38 26 74 60 77 34-3 60-39 60-77V30L80 0zm0 34 30 15v26c0 24-14 46-30 50-16-4-30-26-30-50V49l30-15z" fill="url(#accent)"/>
+  </g>
+  <text x="300" y="150" font-size="86" font-weight="600" fill="#fef7ff" letter-spacing="2">AzadNet</text>
+  <text x="302" y="210" font-size="34" fill="#e9ddff">Encrypted access through your own Cloudflare Worker + Telegram bot</text>
+  <text x="302" y="256" font-size="26" fill="#cac4d0">Material 3 · English + فارسی · one binary · zero dependencies</text>
+</svg>

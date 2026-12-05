@@ -1,0 +1,19 @@
+# binaries
+/dist/
+/azadnet
+/azadnet.exe
+*.exe
+*.test
+
+# data & secrets — NEVER commit
+/data/
+/.azadnet/
+secret.key
+config.json
+.env
+*.pem
+
+# editors / OS
+.DS_Store
+.idea/
+.vscode/
