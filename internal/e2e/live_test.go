@@ -1,0 +1,200 @@
+// Package e2e holds the LIVE end-to-end test that runs on GitHub Actions
+// against the real Cloudflare and Telegram APIs. It is skipped unless
+// AZADNET_E2E=1 and the token env vars are present.
+//
+// What it proves, in one run, with real credentials:
+//  1. the Worker deploys with the workers.dev route enabled and answers /healthz
+//  2. a sealed tunnel session carries real TCP bytes (HTTP to example.com)
+//  3. TLS end-to-end through the tunnel to api.telegram.org with the real bot
+//     token — getMe returns the bot username
+//  4. the app's /api/tg sealed relay also answers getMe
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/idqcin842/azadnet/internal/cfapi"
+	"github.com/idqcin842/azadnet/internal/tunnel"
+	"github.com/idqcin842/azadnet/internal/xcrypto"
+	"github.com/idqcin842/azadnet/internal/xws"
+	"github.com/idqcin842/azadnet/worker"
+)
+
+func mustEnv(t *testing.T, k string) string {
+	t.Helper()
+	v := os.Getenv(k)
+	if v == "" {
+		t.Fatalf("missing env %s", k)
+	}
+	return v
+}
+
+func TestLiveTunnelAndRelay(t *testing.T) {
+	if os.Getenv("AZADNET_E2E") == "" {
+		t.Skip("live e2e: set AZADNET_E2E=1 plus AZADNET_E2E_CF_TOKEN / AZADNET_E2E_BOT_TOKEN")
+	}
+	cfToken := mustEnv(t, "AZADNET_E2E_CF_TOKEN")
+	botToken := mustEnv(t, "AZADNET_E2E_BOT_TOKEN")
+	ctx := context.Background()
+
+	// ---------------------------------------------------------- deploy
+	c := cfapi.New(cfToken)
+	if err := c.Verify(ctx); err != nil {
+		t.Fatalf("cf token verify: %v", err)
+	}
+	accounts, err := c.Accounts(ctx)
+	if err != nil || len(accounts) == 0 {
+		t.Fatalf("accounts: %v %v", accounts, err)
+	}
+	acct := accounts[0].ID
+	sub, err := c.EnsureSubdomain(ctx, acct, "azadfree")
+	if err != nil {
+		t.Fatalf("subdomain: %v", err)
+	}
+
+	rnd := make([]byte, 32)
+	_, _ = rand.Read(rnd)
+	psk := xcrypto.DeriveInstallPSK(base64.StdEncoding.EncodeToString(rnd), botToken)
+	pskB64 := base64.StdEncoding.EncodeToString(psk)
+	name := fmt.Sprintf("azadnet-e2e-%d", time.Now().UnixNano()%1_000_000)
+	mods := worker.Modules(pskB64, "e2e")
+
+	t.Logf("deploying %s ...", name)
+	if err := c.Deploy(ctx, acct, name, mods); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	t.Cleanup(func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = c.Delete(cctx, acct, name)
+	})
+	base := cfapi.WorkersURL(name, sub)
+	t.Logf("worker url: %s", base)
+
+	// ---------------------------------------------------------- liveness
+	hc := &http.Client{Timeout: 15 * time.Second}
+	var live bool
+	for i := 0; i < 30; i++ {
+		resp, err := hc.Get(base + "/healthz")
+		if err == nil {
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode == 200 && bytes.Contains(body, []byte(`"ok":true`)) {
+				live = true
+				break
+			}
+			t.Logf("healthz attempt %d: %s %s", i, resp.Status, body)
+		} else {
+			t.Logf("healthz attempt %d: %v", i, err)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if !live {
+		t.Fatalf("worker did not become live at %s", base)
+	}
+
+	keys := xcrypto.DeriveKeys(psk)
+
+	// ---------------------------------------------------------- 1) raw TCP through the sealed tunnel
+	ts, mac := xcrypto.AuthHeaders(keys.Auth, []byte{}, time.Now())
+	wsURL := base + "/x/ws?ts=" + ts + "&mac=" + mac
+	ws, err := xws.Dial(wsURL)
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	cl := tunnel.New(ws, psk)
+	defer cl.Close()
+
+	conn, err := cl.Open("example.com:80")
+	if err != nil {
+		t.Fatalf("tunnel open example.com: %v", err)
+	}
+	defer conn.Close()
+	_, _ = conn.Write([]byte("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"))
+	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	httpResp, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("read http: %v", err)
+	}
+	t.Logf("example.com response: %d bytes", len(httpResp))
+	if !bytes.Contains(httpResp, []byte("HTTP/1.1 200")) || !bytes.Contains(httpResp, []byte("Example Domain")) {
+		t.Fatalf("unexpected HTTP response through tunnel:\n%s", httpResp)
+	}
+
+	// ---------------------------------------------------------- 2) TLS through the tunnel with the real bot token
+	conn2, err := cl.Open("api.telegram.org:443")
+	if err != nil {
+		t.Fatalf("tunnel open api.telegram.org: %v", err)
+	}
+	defer conn2.Close()
+	tlsConn := tls.Client(conn2, &tls.Config{ServerName: "api.telegram.org"})
+	_ = tlsConn.SetDeadline(time.Now().Add(30 * time.Second))
+	if err := tlsConn.Handshake(); err != nil {
+		t.Fatalf("tls handshake through tunnel: %v", err)
+	}
+	_, _ = tlsConn.Write([]byte("GET /bot" + botToken + "/getMe HTTP/1.1\r\nHost: api.telegram.org\r\nConnection: close\r\n\r\n"))
+	tgResp, err := io.ReadAll(tlsConn)
+	if err != nil {
+		t.Fatalf("read telegram: %v", err)
+	}
+	t.Logf("telegram getMe response: %d bytes", len(tgResp))
+	if !bytes.Contains(tgResp, []byte(`"username"`)) {
+		t.Fatalf("getMe through tunnel failed:\n%s", tgResp)
+	}
+
+	// ---------------------------------------------------------- 3) the app's sealed /api/tg relay
+	payload, _ := json.Marshal(map[string]any{
+		"token":  botToken,
+		"method": "getMe",
+		"params": map[string]any{},
+	})
+	sealed := xcrypto.Seal(keys.Seal, payload)
+	rts, rmac := xcrypto.AuthHeaders(keys.Auth, sealed, time.Now())
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/tg", bytes.NewReader(sealed))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-Azad-TS", rts)
+	req.Header.Set("X-Azad-MAC", rmac)
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatalf("relay call: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		t.Fatalf("relay: HTTP %d %s", resp.StatusCode, body)
+	}
+	plain, err := xcrypto.Open(keys.Seal, body)
+	if err != nil {
+		t.Fatalf("relay unseal: %v", err)
+	}
+	var env struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Username string `json:"username"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(plain, &env); err != nil {
+		t.Fatalf("relay envelope: %v (%s)", err, plain)
+	}
+	if !env.OK || env.Result.Username == "" {
+		t.Fatalf("relay getMe failed: %s", plain)
+	}
+	t.Logf("relay getMe username: @%s", env.Result.Username)
+
+	if !strings.Contains(string(tgResp), env.Result.Username) {
+		t.Fatalf("username mismatch between direct and relay paths")
+	}
+	t.Log("LIVE E2E OK: tunnel carries real traffic (HTTP + TLS + Telegram relay)")
+}

@@ -1,0 +1,45 @@
+name: E2E Live
+
+# Real end-to-end test on GitHub Actions with real credentials:
+# deploys a Worker to Cloudflare, pushes real bytes through the sealed tunnel
+# (HTTP + TLS to Telegram), and exercises the app's /api/tg bot relay.
+# Secrets: AZADNET_E2E_CF_TOKEN, AZADNET_E2E_BOT_TOKEN.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-e2e:
+    name: Live E2E (Cloudflare + Telegram)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Unit tests (Go + worker JS)
+        run: |
+          go vet ./...
+          go test ./... -count=1 -race
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Worker JS tests
+        run: node --test worker/
+
+      - name: Live end-to-end through the real Worker + Telegram
+        env:
+          AZADNET_E2E: "1"
+          AZADNET_E2E_CF_TOKEN: ${{ secrets.AZADNET_E2E_CF_TOKEN }}
+          AZADNET_E2E_BOT_TOKEN: ${{ secrets.AZADNET_E2E_BOT_TOKEN }}
+        run: go test ./internal/e2e -run TestLive -v -count=1 -timeout 420s

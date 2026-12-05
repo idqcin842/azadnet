@@ -13,25 +13,29 @@ import com.azadnet.app.R
 import com.azadnet.app.data.AppState
 import com.azadnet.app.net.Crypto
 import com.azadnet.app.net.TunnelClient
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.TimeUnit
 
 /**
- * Full-device VPN: every TCP connection is bridged through the sealed
- * WebSocket tunnel to the user's Cloudflare Worker.
+ * Full-device VPN. The data path uses the official hev-socks5-tunnel
+ * tun2socks (github.com/heiher/hev-socks5-tunnel — the stack behind Orbot
+ * and SagerNet):
+ *
+ *   apps -> TUN -> hev-socks5-tunnel -> local SOCKS5
+ *        -> sealed WebSocket tunnel -> Cloudflare Worker -> internet
+ *
+ * The tunnel WebSocket is dialed and VERIFIED before the TUN is established,
+ * so the device never loses connectivity when the relay is unreachable.
  */
 class AzadVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
     private var tunnel: TunnelClient? = null
-    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var socks: Socks5Server? = null
+    private var hevThread: Thread? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -53,16 +57,27 @@ class AzadVpnService : VpnService() {
             val workerUrl = AppState.config.workerUrl
             if (workerUrl.isEmpty()) throw IOException("not configured (no worker)")
 
-            // 1. Dial the tunnel FIRST and protect its socket from the VPN.
+            // 1. Dial + verify the tunnel FIRST. Only cut the network over once
+            // the relay is confirmed reachable (this also resolves the Worker
+            // host before the TUN exists, so no fake-IP deadlocks).
             val keys = Crypto.deriveKeys(psk)
             val (ts, mac) = Crypto.authHeaders(keys.auth, ByteArray(0), System.currentTimeMillis() / 1000)
             val wsUrl = "$workerUrl/x/ws?ts=$ts&mac=$mac"
             val client = TunnelClient(psk, wsUrl, protectedClient())
             tunnel = client
+            if (!client.awaitConnect(20_000)) {
+                throw IOException(
+                    "could not reach the relay at $workerUrl (${client.connectError() ?: "timeout"}). " +
+                        "If your network blocks workers.dev, connect a VPN or proxy and tap Connect again."
+                )
+            }
 
-            // 2. Establish the TUN interface. Route BOTH families: IPv4 is
-            // tunnelled; IPv6 packets are captured and dropped so nothing
-            // leaks outside the tunnel (apps fall back to IPv4 instantly).
+            // 2. Local SOCKS5: every TCP flow becomes one sealed tunnel session.
+            val server = Socks5Server({ host, port -> client.open(host, port).asStream() })
+            socks = server
+            server.start()
+
+            // 3. TUN: capture IPv4 + IPv6 so nothing can leak outside the tunnel.
             val builder = Builder()
                 .setSession("AzadNet")
                 .setMtu(1500)
@@ -76,30 +91,41 @@ class AzadVpnService : VpnService() {
             val fd = builder.establish() ?: throw IOException("VPN permission revoked")
             tun = fd
 
-            val stack = NetStack(
-                writeTun = { pkt ->
-                    try {
-                        outStream?.write(pkt)
-                    } catch (ignored: Exception) {
-                    }
-                },
-                openStream = { host, port -> client.open(host, port).asStream() },
-                scope = scope,
+            // 4. Hand the TUN fd to the official hev-socks5-tunnel stack.
+            val cfg = File(filesDir, "hev-socks5-tunnel.yml")
+            cfg.writeText(
+                """
+                tunnel:
+                  name: azadnet
+                  mtu: 1500
+                  ipv4: $DEVICE_IP
+                  icmp: 'off'
+                socks5:
+                  port: ${server.port}
+                  address: 127.0.0.1
+                  udp: 'udp'
+                misc:
+                  connect-timeout: 10000
+                  max-session-count: 4096
+                  log-level: warn
+                """.trimIndent()
             )
-            stack.deviceIp = Packet.ipFromString(DEVICE_IP)
-            stack.dnsUpstream = DNS_SERVER
+            val confPath = cfg.absolutePath
+            val tunFd = fd.fd
+            hevThread = Thread({
+                try {
+                    hev.htproxy.TProxyService.TProxyStartService(confPath, tunFd)
+                } catch (e: Throwable) {
+                    AppState.setStatus(AppState.Status.Error("tun2socks failed: ${e.message}"))
+                }
+            }, "hev-socks5-tunnel").apply { isDaemon = true; start() }
 
             AppState.setStatus(AppState.Status.Connected())
             AppState.notifyConnected()
 
-            // 3. Read loop: device -> stack.
-            val input = FileInputStream(fd.fileDescriptor)
-            outStream = FileOutputStream(fd.fileDescriptor)
-            val buf = ByteArray(32 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                stack.handlePacket(buf.copyOf(n))
+            // 5. Stay alive while the data path runs.
+            while (hevThread?.isAlive == true && tunnel != null) {
+                Thread.sleep(1000)
             }
         } catch (e: Exception) {
             AppState.setStatus(AppState.Status.Error(e.message ?: "vpn failed"))
@@ -108,8 +134,41 @@ class AzadVpnService : VpnService() {
         }
     }
 
-    @Volatile
-    private var outStream: FileOutputStream? = null
+    private fun shutdown() {
+        isRunning = false
+        try {
+            hev.htproxy.TProxyService.TProxyStopService()
+        } catch (ignored: Throwable) {
+        }
+        hevThread = null
+        try {
+            socks?.stop()
+        } catch (ignored: Exception) {
+        }
+        socks = null
+        try {
+            tunnel?.close()
+        } catch (ignored: Exception) {
+        }
+        tunnel = null
+        try {
+            tun?.close()
+        } catch (ignored: Exception) {
+        }
+        tun = null
+        if (AppState.status.value is AppState.Status.Connected ||
+            AppState.status.value is AppState.Status.Connecting
+        ) {
+            AppState.setStatus(AppState.Status.Disconnected)
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        shutdown()
+        super.onDestroy()
+    }
 
     /** OkHttp client whose raw sockets are excluded from the VPN route. */
     private fun protectedClient(): okhttp3.OkHttpClient {
@@ -118,7 +177,9 @@ class AzadVpnService : VpnService() {
                 protect(s)
                 return s
             }
+
             override fun createSocket(): Socket = protectAndReturn(Socket())
+
             override fun createSocket(host: String?, port: Int): Socket =
                 protectAndReturn(Socket()).also { it.connect(InetSocketAddress(host, port), 15_000) }
 
@@ -141,43 +202,10 @@ class AzadVpnService : VpnService() {
         }
         return okhttp3.OkHttpClient.Builder()
             .socketFactory(factory)
-            .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .pingInterval(25, java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .pingInterval(25, TimeUnit.SECONDS)
             .build()
-    }
-
-    private fun shutdown() {
-        isRunning = false
-        try {
-            tunnel?.close()
-        } catch (ignored: Exception) {
-        }
-        tunnel = null
-        try {
-            outStream?.close()
-        } catch (ignored: Exception) {
-        }
-        outStream = null
-        try {
-            tun?.close()
-        } catch (ignored: Exception) {
-        }
-        tun = null
-        scope.cancel()
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        if (AppState.status.value is AppState.Status.Connected ||
-            AppState.status.value is AppState.Status.Connecting
-        ) {
-            AppState.setStatus(AppState.Status.Disconnected)
-        }
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
-    }
-
-    override fun onDestroy() {
-        shutdown()
-        super.onDestroy()
     }
 
     private fun buildNotification(): Notification {

@@ -22,8 +22,8 @@ android {
         applicationId = "com.azadnet.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.2"
+        versionCode = 4
+        versionName = "0.3.0"
     }
 
     // Release signing: CI provides the keystore via env vars. When they are
@@ -83,6 +83,7 @@ tasks.named("preBuild") {
 }
 
 dependencies {
+    implementation(files("libs/hev-socks5-tunnel.aar"))
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")

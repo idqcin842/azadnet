@@ -45,18 +45,39 @@ class TunnelClient(
     @Volatile
     var onTransportClosed: ((String?) -> Unit)? = null
 
+    private val connectLatch = java.util.concurrent.CountDownLatch(1)
+
+    @Volatile
+    private var connectError: String? = null
+
+    /** Blocks until the WebSocket handshake completes; false on failure. */
+    fun awaitConnect(timeoutMs: Long = 15_000): Boolean {
+        connectLatch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        return connectError == null && !closed.get()
+    }
+
+    fun connectError(): String? = connectError
+
     private val webSocket: WebSocket = httpClient.newWebSocket(
         Request.Builder().url(normalizeWs(wsUrl)).build(),
         object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                connectLatch.countDown()
+            }
+
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 handle(bytes.toByteArray())
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                connectError = connectError ?: t.message
+                connectLatch.countDown()
                 closeAll("transport: ${t.message}")
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                connectError = connectError ?: "closed"
+                connectLatch.countDown()
                 closeAll("transport closed")
             }
         }
