@@ -121,7 +121,20 @@ object WorkerDeployer {
         val pskB64 = b64.encodeToString(psk)
         val modules = renderModules(context, pskB64, version)
         val cf = CfApi(cfToken)
-        cf.ensureSubdomain(accountId, "azadfree")
+        val sub = cf.ensureSubdomain(accountId, "azadfree")
         cf.deploy(accountId, workerName, modules)
+        // Give the edge a moment to converge before the caller dials in.
+        val workerUrl = CfApi.workersUrl(workerName, sub)
+        for (attempt in 0 until 10) {
+            Thread.sleep(2000)
+            try {
+                val req = okhttp3.Request.Builder().url("$workerUrl/healthz").get().build()
+                http.newCall(req).execute().use { resp ->
+                    if (resp.code == 200) return
+                }
+            } catch (ignored: Exception) {
+                // keep polling
+            }
+        }
     }
 }

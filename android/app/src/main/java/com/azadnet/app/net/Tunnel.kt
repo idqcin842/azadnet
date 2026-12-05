@@ -181,6 +181,45 @@ class TunnelClient(
 }
 
 /**
+ * Cache-first DNS used only for the relay WebSocket. The relay host is
+ * Cloudflare anycast, so a remembered address stays valid — and crucially a
+ * reconnect can then dial WITHOUT resolving through the (possibly dead) VPN
+ * tunnel, which would otherwise deadlock: the tunnel needs the socket and the
+ * socket needs DNS through the tunnel.
+ */
+class StickyDns(private val stickyHost: String) : okhttp3.Dns {
+    @Volatile
+    private var cached: List<java.net.InetAddress>? = null
+
+    @Volatile
+    var preferCache = true
+
+    override fun lookup(hostname: String): List<java.net.InetAddress> {
+        if (preferCache && hostname.equals(stickyHost, ignoreCase = true)) {
+            cached?.let { return it }
+        }
+        val fresh = try {
+            java.net.InetAddress.getAllByName(hostname).toList()
+        } catch (e: Exception) {
+            if (hostname.equals(stickyHost, ignoreCase = true)) {
+                cached?.let { return it }
+            }
+            throw java.net.UnknownHostException(hostname)
+        }
+        if (hostname.equals(stickyHost, ignoreCase = true)) {
+            cached = fresh
+            preferCache = true
+        }
+        return fresh
+    }
+
+    fun clear() {
+        cached = null
+        preferCache = false
+    }
+}
+
+/**
  * One TCP byte stream through the tunnel. [read] blocks on the incoming
  * channel; [write] ships DATA frames immediately.
  */

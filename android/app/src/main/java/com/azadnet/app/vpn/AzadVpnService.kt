@@ -48,6 +48,12 @@ class AzadVpnService : VpnService() {
     private var currentClient: TunnelClient? = null
 
     @Volatile
+    private var stickyDns: StickyDns? = null
+
+    @Volatile
+    private var transportReason: String? = null
+
+    @Volatile
     private var stopping = false
 
     @Volatile
@@ -79,17 +85,30 @@ class AzadVpnService : VpnService() {
 
             // 1. Dial + verify the tunnel FIRST. Only cut the network over once
             // the relay is confirmed reachable (this also resolves the Worker
-            // host before the TUN exists, so no fake-IP deadlocks).
-            val client = dial(workerUrl, psk)
-            currentClient = client
-            if (!client.awaitConnect(20_000)) {
-                currentClient = null
-                throw IOException(
-                    "could not reach the relay at $workerUrl (${client.connectError() ?: "timeout"}). " +
+            // host before the TUN exists, so no fake-IP deadlocks). Fresh
+            // routes can lag for a few seconds — retry before giving up.
+            var client: TunnelClient? = null
+            var dialErr = "timeout"
+            for (attempt in 1..3) {
+                val c = dial(workerUrl, psk)
+                if (c.awaitConnect(20_000)) {
+                    client = c
+                    break
+                }
+                dialErr = c.connectError() ?: "timeout"
+                runCatching { c.close() }
+                Thread.sleep(4_000)
+            }
+            val first = client
+                ?: throw IOException(
+                    "could not reach the relay at $workerUrl ($dialErr). " +
                         "If your network blocks workers.dev, connect a VPN or proxy and tap Connect again."
                 )
+            currentClient = first
+            first.onTransportClosed = { r ->
+                transportReason = r
+                transportLost = true
             }
-            client.onTransportClosed = { transportLost = true }
 
             // 2. Local SOCKS5: every TCP flow becomes one sealed tunnel session.
             val server = Socks5Server({ host, port ->
@@ -171,18 +190,34 @@ class AzadVpnService : VpnService() {
                 if (transportLost && !stopping && hevIsRunning()) {
                     AppState.setStatus(AppState.Status.Connecting)
                     var reconnected = false
+                    var attempts = 0
+                    var lastErr = ""
                     while (!stopping && hevIsRunning()) {
+                        attempts++
                         val nc = runCatching { dial(workerUrl, psk) }.getOrNull()
                         if (nc != null && nc.awaitConnect(20_000)) {
                             currentClient = nc
                             transportLost = false
-                            nc.onTransportClosed = { transportLost = true }
+                            nc.onTransportClosed = { r ->
+                                transportReason = r
+                                transportLost = true
+                            }
                             lastPing = System.currentTimeMillis()
                             AppState.setStatus(AppState.Status.Connected())
                             reconnected = true
                             break
                         }
+                        lastErr = nc?.connectError() ?: "dial failed"
                         runCatching { nc?.close() }
+                        if (attempts >= 4) {
+                            // Keep retrying in the background, but stop showing
+                            // an endless spinner — say exactly what is wrong.
+                            AppState.setStatus(
+                                AppState.Status.Error(
+                                    "reconnecting to the relay failed (${transportReason ?: "link lost"}; $lastErr) — retrying"
+                                )
+                            )
+                        }
                         Thread.sleep(5_000)
                     }
                     if (!reconnected) break
@@ -216,7 +251,9 @@ class AzadVpnService : VpnService() {
         val keys = Crypto.deriveKeys(psk)
         val (ts, mac) = Crypto.authHeaders(keys.auth, ByteArray(0), System.currentTimeMillis() / 1000)
         val wsUrl = "$workerUrl/x/ws?ts=$ts&mac=$mac"
-        return TunnelClient(psk, wsUrl, protectedClient())
+        val host = workerUrl.removePrefix("https://").removePrefix("http://").substringBefore("/")
+        val dns = stickyDns ?: StickyDns(host).also { stickyDns = it }
+        return TunnelClient(psk, wsUrl, protectedClient(dns))
     }
 
     /**
@@ -293,7 +330,7 @@ class AzadVpnService : VpnService() {
     }
 
     /** OkHttp client whose raw sockets are excluded from the VPN route. */
-    private fun protectedClient(): okhttp3.OkHttpClient {
+    private fun protectedClient(dns: okhttp3.Dns): okhttp3.OkHttpClient {
         val factory = object : javax.net.SocketFactory() {
             private fun protectAndReturn(s: Socket): Socket {
                 protect(s)
@@ -324,9 +361,11 @@ class AzadVpnService : VpnService() {
         }
         return okhttp3.OkHttpClient.Builder()
             .socketFactory(factory)
+            .dns(dns)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
-            .pingInterval(25, TimeUnit.SECONDS)
+            // No OkHttp ping watchdog: the app-level T_PING/T_PONG heartbeat
+            // (answered by the relay itself) is the liveness signal.
             .build()
     }
 
