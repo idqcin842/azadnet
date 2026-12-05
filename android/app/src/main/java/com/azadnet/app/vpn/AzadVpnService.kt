@@ -12,6 +12,7 @@ import com.azadnet.app.MainActivity
 import com.azadnet.app.R
 import com.azadnet.app.data.AppState
 import com.azadnet.app.net.Crypto
+import com.azadnet.app.net.StickyDns
 import com.azadnet.app.net.TunnelClient
 import com.azadnet.app.net.WorkerDeployer
 import java.io.File
