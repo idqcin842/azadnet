@@ -127,23 +127,33 @@ func TestLiveTunnelAndRelay(t *testing.T) {
 	// ---------------------------------------------------------- 1) TLS through the tunnel with the real bot token
 	// api.telegram.org is NOT Cloudflare-proxied (raw TCP to Cloudflare IP
 	// ranges is blocked by the Workers runtime), so this proves real end-to-end
-	// data exchange between the tunnel and Telegram itself.
-	conn2, err := cl.Open("api.telegram.org:443")
-	if err != nil {
-		t.Fatalf("tunnel open api.telegram.org:443: %v", err)
-	}
-	defer conn2.Close()
-	tlsConn := tls.Client(conn2, &tls.Config{ServerName: "api.telegram.org"})
-	_ = tlsConn.SetDeadline(time.Now().Add(30 * time.Second))
-	if err := tlsConn.Handshake(); err != nil {
-		t.Fatalf("tls handshake through tunnel: %v", err)
-	}
-	if _, err := tlsConn.Write([]byte("GET /bot" + botToken + "/getMe HTTP/1.1\r\nHost: api.telegram.org\r\nConnection: close\r\n\r\n")); err != nil {
-		t.Fatalf("tls write: %v", err)
-	}
-	tgResp, err := io.ReadAll(tlsConn)
-	if err != nil {
-		t.Fatalf("read telegram: %v", err)
+	// data exchange between the tunnel and Telegram itself. Fresh deploys can
+	// flake for a few seconds while the edge converges, so retry.
+	time.Sleep(5 * time.Second) // let the new route settle
+	var tgResp []byte
+	for attempt := 1; attempt <= 3; attempt++ {
+		conn2, err := cl.Open("api.telegram.org:443")
+		if err != nil {
+			t.Logf("telegram open attempt %d: %v", attempt, err)
+			time.Sleep(5 * time.Second)
+			continue
+		}
+		tlsConn := tls.Client(conn2, &tls.Config{ServerName: "api.telegram.org"})
+		_ = tlsConn.SetDeadline(time.Now().Add(30 * time.Second))
+		if err := tlsConn.Handshake(); err != nil {
+			conn2.Close()
+			t.Logf("telegram tls attempt %d: %v", attempt, err)
+			time.Sleep(5 * time.Second)
+			continue
+		}
+		_, _ = tlsConn.Write([]byte("GET /bot" + botToken + "/getMe HTTP/1.1\r\nHost: api.telegram.org\r\nConnection: close\r\n\r\n"))
+		tgResp, err = io.ReadAll(tlsConn)
+		conn2.Close()
+		if err == nil && bytes.Contains(tgResp, []byte(`"username"`)) {
+			break
+		}
+		t.Logf("telegram read attempt %d: err=%v body=%d bytes", attempt, err, len(tgResp))
+		time.Sleep(5 * time.Second)
 	}
 	t.Logf("telegram getMe response: %d bytes", len(tgResp))
 	if !bytes.Contains(tgResp, []byte(`"username"`)) {
@@ -214,4 +224,5 @@ func TestLiveTunnelAndRelay(t *testing.T) {
 	}
 
 	t.Log("LIVE E2E OK: tunnel carries real traffic (TLS+Telegram + relay + HTTP)")
+
 }
