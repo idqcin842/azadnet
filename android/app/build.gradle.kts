@@ -22,8 +22,8 @@ android {
         applicationId = "com.azadnet.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.3.1"
     }
 
     // Release signing: CI provides the keystore via env vars. When they are

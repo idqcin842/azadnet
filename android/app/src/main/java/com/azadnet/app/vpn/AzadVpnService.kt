@@ -29,13 +29,21 @@ import java.util.concurrent.TimeUnit
  *
  * The tunnel WebSocket is dialed and VERIFIED before the TUN is established,
  * so the device never loses connectivity when the relay is unreachable.
+ *
+ * Liveness note: hev's TProxyStartService spawns its worker thread and
+ * returns immediately (see src/hev-jni.c) — liveness is TProxyIsRunning().
  */
 class AzadVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
     private var tunnel: TunnelClient? = null
     private var socks: Socks5Server? = null
-    private var hevThread: Thread? = null
+
+    @Volatile
+    private var stopping = false
+
+    @Volatile
+    private var transportLost = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -44,6 +52,7 @@ class AzadVpnService : VpnService() {
                 return START_NOT_STICKY
             }
         }
+        if (isRunning) return START_STICKY // a session is already up
         startForeground(NOTIF_ID, buildNotification())
         AppState.setStatus(AppState.Status.Connecting)
         Thread({ run() }, "azadnet-vpn").start()
@@ -65,6 +74,7 @@ class AzadVpnService : VpnService() {
             val wsUrl = "$workerUrl/x/ws?ts=$ts&mac=$mac"
             val client = TunnelClient(psk, wsUrl, protectedClient())
             tunnel = client
+            client.onTransportClosed = { transportLost = true }
             if (!client.awaitConnect(20_000)) {
                 throw IOException(
                     "could not reach the relay at $workerUrl (${client.connectError() ?: "timeout"}). " +
@@ -85,13 +95,12 @@ class AzadVpnService : VpnService() {
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
                 .addDnsServer(DNS_SERVER)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                builder.setBlocking(true)
-            }
             val fd = builder.establish() ?: throw IOException("VPN permission revoked")
             tun = fd
 
             // 4. Hand the TUN fd to the official hev-socks5-tunnel stack.
+            //    TProxyStartService spawns its worker thread and returns at once;
+            //    the config is parsed inside that thread, so verify it stays up.
             val cfg = File(filesDir, "hev-socks5-tunnel.yml")
             cfg.writeText(
                 """
@@ -110,37 +119,62 @@ class AzadVpnService : VpnService() {
                   log-level: warn
                 """.trimIndent()
             )
-            val confPath = cfg.absolutePath
-            val tunFd = fd.fd
-            hevThread = Thread({
-                try {
-                    hev.htproxy.TProxyService.TProxyStartService(confPath, tunFd)
-                } catch (e: Throwable) {
-                    AppState.setStatus(AppState.Status.Error("tun2socks failed: ${e.message}"))
+            val started = try {
+                hev.htproxy.TProxyService.TProxyStartService(cfg.absolutePath, fd.fd)
+            } catch (t: Throwable) {
+                throw IOException("tun2socks engine failed to load: ${t.message}")
+            }
+            if (!started) throw IOException("tun2socks engine refused to start")
+            // Grace period: a bad config makes the engine exit almost at once.
+            var up = false
+            for (i in 0 until 12) {
+                Thread.sleep(250)
+                if (hev.htproxy.TProxyService.TProxyIsRunning()) {
+                    up = true
+                    break
                 }
-            }, "hev-socks5-tunnel").apply { isDaemon = true; start() }
+            }
+            if (!up) throw IOException("tun2socks engine exited during startup")
 
             AppState.setStatus(AppState.Status.Connected())
             AppState.notifyConnected()
 
-            // 5. Stay alive while the data path runs.
-            while (hevThread?.isAlive == true && tunnel != null) {
-                Thread.sleep(1000)
+            // 5. Stay alive while the whole data path is healthy.
+            while (!stopping &&
+                hev.htproxy.TProxyService.TProxyIsRunning() &&
+                tunnel != null &&
+                !transportLost
+            ) {
+                Thread.sleep(500)
+            }
+            if (!stopping) {
+                // Something died on its own — say why instead of silently
+                // dropping back to Disconnected.
+                val why = when {
+                    transportLost -> "the connection to the relay was lost"
+                    tunnel == null -> "the tunnel was closed"
+                    else -> "the tunnel engine stopped unexpectedly"
+                }
+                AppState.setStatus(AppState.Status.Error("$why — tap Connect to retry"))
             }
         } catch (e: Exception) {
-            AppState.setStatus(AppState.Status.Error(e.message ?: "vpn failed"))
+            if (!stopping) {
+                AppState.setStatus(AppState.Status.Error(e.message ?: "vpn failed"))
+            }
         } finally {
             shutdown()
         }
     }
 
+    @Synchronized
     private fun shutdown() {
+        if (stopping) return // cleanup already done (or in progress) elsewhere
+        stopping = true
         isRunning = false
         try {
             hev.htproxy.TProxyService.TProxyStopService()
         } catch (ignored: Throwable) {
         }
-        hevThread = null
         try {
             socks?.stop()
         } catch (ignored: Exception) {
