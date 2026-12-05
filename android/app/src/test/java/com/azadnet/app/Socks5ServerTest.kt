@@ -22,16 +22,23 @@ class Socks5ServerTest {
     /** Fake tunnel: canned responses per "host:port". */
     private class FakeStream(private val canned: List<ByteArray> = emptyList()) : TunnelStream {
         val written = Collections.synchronizedList(ArrayList<ByteArray>())
-        private val q = LinkedBlockingQueue<ByteArray?>()
+        private val q = LinkedBlockingQueue<ByteArray>()
+        private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
         init {
             canned.forEach { q.add(it) }
         }
-        override suspend fun read(): ByteArray? = q.poll(2, java.util.concurrent.TimeUnit.SECONDS)
+        override suspend fun read(): ByteArray? {
+            val v = q.poll(2, java.util.concurrent.TimeUnit.SECONDS)
+            return if (v == null || v.isEmpty() || closed.get()) null else v
+        }
         override fun write(b: ByteArray) {
             written.add(b)
         }
         override fun close() {
-            q.add(null)
+            // LinkedBlockingQueue rejects null elements: use an empty sentinel
+            // to wake any parked reader and signal EOF.
+            closed.set(true)
+            q.offer(ByteArray(0))
         }
     }
 
@@ -133,10 +140,7 @@ class Socks5ServerTest {
         try {
             // 1) Deterministic: the logic path, called directly.
             val header = byteArrayOf(0, 0, 0, 1, 8, 8, 8, 8, 0, 53)
-            val viaResolve = server.resolveDns(query)
-            System.err.println("Socks5Dbg resolveDns direct => ${viaResolve?.size ?: "null"} lastError=${server.lastError}")
             val direct = server.handleUdp(header + query)
-            System.err.println("Socks5Dbg handleUdp => ${direct?.size ?: "null"} host=$openedHost port=$openedPort lastError=${server.lastError}")
             assertNotNull("handleUdp dropped DNS (lastError=${server.lastError})", direct)
             val body = direct!!.copyOfRange(10, direct.size)
             assertEquals("8.8.8.8", openedHost)
