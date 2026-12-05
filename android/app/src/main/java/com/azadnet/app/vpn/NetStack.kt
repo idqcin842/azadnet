@@ -356,7 +356,7 @@ class NetStack(
     }
 
     companion object {
-        private const val FAKE_BASE = 0xC6120000 // 198.18.0.0
+        private val FAKE_BASE: Int = 0xC6120000.toInt() // 198.18.0.0
     }
 }
 

@@ -100,7 +100,7 @@ private fun AzadApp(dark: Boolean, onToggleDark: () -> Unit) {
         mutableStateOf(if (AppState.config.configured) Screen.Connect else Screen.Welcome)
     }
     var snackbar by remember { mutableStateOf<String?>(null) }
-    fun t(key: String) = Strings.t(lang, key)
+    val t: (String) -> String = { key -> Strings.t(lang, key) }
 
     val vpnLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
