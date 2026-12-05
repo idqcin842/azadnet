@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+import java.util.Base64
+
 // The Android app deploys the SAME Cloudflare Worker as the desktop app:
 // copy worker.js + core.mjs from the repo's worker/ directory into assets.
 val copyWorkerAssets = tasks.register<Copy>("copyWorkerAssets") {
@@ -32,7 +34,7 @@ android {
             val ksB64 = System.getenv("AZADNET_KS_B64")
             if (!ksB64.isNullOrBlank()) {
                 val ksFile = File(System.getProperty("java.io.tmpdir"), "azadnet-release.keystore")
-                ksFile.writeBytes(java.util.Base64.getDecoder().decode(ksB64))
+                ksFile.writeBytes(Base64.getDecoder().decode(ksB64))
                 storeFile = ksFile
                 storePassword = System.getenv("AZADNET_KS_PASS")
                 keyAlias = System.getenv("AZADNET_KEY_ALIAS") ?: "azadnet"
