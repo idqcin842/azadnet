@@ -108,11 +108,19 @@ func TestLiveTunnelAndRelay(t *testing.T) {
 	keys := xcrypto.DeriveKeys(psk)
 
 	// ---------------------------------------------------------- 1) raw TCP through the sealed tunnel
-	ts, mac := xcrypto.AuthHeaders(keys.Auth, []byte{}, time.Now())
-	wsURL := base + "/x/ws?ts=" + ts + "&mac=" + mac
-	ws, err := xws.Dial(wsURL)
-	if err != nil {
-		t.Fatalf("ws dial: %v", err)
+	var ws *xws.Conn
+	for i := 0; i < 20; i++ {
+		ts, mac := xcrypto.AuthHeaders(keys.Auth, []byte{}, time.Now())
+		wsURL := base + "/x/ws?ts=" + ts + "&mac=" + mac
+		ws, err = xws.Dial(wsURL)
+		if err == nil {
+			break
+		}
+		t.Logf("ws dial attempt %d: %v", i, err)
+		time.Sleep(3 * time.Second)
+	}
+	if ws == nil {
+		t.Fatalf("ws dial never succeeded: %v", err)
 	}
 	cl := tunnel.New(ws, psk)
 	defer cl.Close()

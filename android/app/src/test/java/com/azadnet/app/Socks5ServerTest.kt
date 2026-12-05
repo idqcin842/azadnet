@@ -134,7 +134,7 @@ class Socks5ServerTest {
             // 1) Deterministic: the logic path, called directly.
             val header = byteArrayOf(0, 0, 0, 1, 8, 8, 8, 8, 0, 53)
             val direct = server.handleUdp(header + query)
-            assertNotNull("handleUdp dropped the DNS packet", direct)
+            assertNotNull("handleUdp dropped DNS (lastError=${server.lastError})", direct)
             val body = direct!!.copyOfRange(10, direct.size)
             assertEquals("8.8.8.8", openedHost)
             assertEquals(53, openedPort)

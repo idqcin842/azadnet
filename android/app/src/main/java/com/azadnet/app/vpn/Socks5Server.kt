@@ -272,22 +272,30 @@ class Socks5Server(
             val s = open(dnsUpstream, 53)
             try {
                 s.write(byteArrayOf(((query.size shr 8) and 0xFF).toByte(), (query.size and 0xFF).toByte()) + query)
-                runBlocking {
-                    var buf = ByteArray(0)
-                    while (buf.size < 2 ||
-                        buf.size < 2 + (((buf[0].toInt() and 0xFF) shl 8) or (buf[1].toInt() and 0xFF))
-                    ) {
-                        val chunk = s.read() ?: return@runBlocking null
-                        buf += chunk
-                        if (buf.size > 65538) return@runBlocking null
+                val buf = runBlocking {
+                    var acc: ByteArray? = null
+                    while (true) {
+                        val chunk = s.read() ?: break
+                        acc = (acc ?: ByteArray(0)) + chunk
+                        if (acc.size > 65538) {
+                            acc = null
+                            break
+                        }
+                        if (acc.size >= 2 &&
+                            acc.size >= 2 + (((acc[0].toInt() and 0xFF) shl 8) or (acc[1].toInt() and 0xFF))
+                        ) break
                     }
-                    val len = ((buf[0].toInt() and 0xFF) shl 8) or (buf[1].toInt() and 0xFF)
-                    zeroAaaa(buf.copyOfRange(2, 2 + len))
-                }
+                    acc
+                } ?: return null
+                if (buf.size < 2) return null
+                val len = ((buf[0].toInt() and 0xFF) shl 8) or (buf[1].toInt() and 0xFF)
+                if (buf.size < 2 + len) return null
+                zeroAaaa(buf.copyOfRange(2, 2 + len))
             } finally {
                 s.close()
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            lastError = e
             null
         }
     }
