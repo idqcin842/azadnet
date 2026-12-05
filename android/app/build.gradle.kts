@@ -1,10 +1,10 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-
-import java.util.Base64
 
 // The Android app deploys the SAME Cloudflare Worker as the desktop app:
 // copy worker.js + core.mjs from the repo's worker/ directory into assets.
