@@ -73,7 +73,7 @@ class NetStackTest {
     fun dataIsForwardedAndAcked() {
         val h = Harness()
         h.stack.handlePacket(synPacket())
-        waitFor(h) { it.isNotEmpty() }
+        waitFor(h.out) { it.isNotEmpty() }
 
         val payload = "GET / HTTP/1.1\r\n\r\n".toByteArray()
         h.stack.handlePacket(
