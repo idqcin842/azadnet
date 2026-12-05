@@ -50,7 +50,7 @@ object FrameCodec {
             val type = buf.get()
             val sid = buf.int
             val len = buf.int
-            if (len > MAX_PAYLOAD) throw IllegalArgumentException("xrf: payload too large")
+            if (len < 0 || len > MAX_PAYLOAD) throw IllegalArgumentException("xrf: payload too large")
             if (buf.remaining() < len) throw IllegalArgumentException("xrf: truncated frame")
             val payload = ByteArray(len)
             buf.get(payload)
