@@ -43,7 +43,7 @@ object AppState {
             store = Store(context.applicationContext)
             config = store.load()
             psk = try {
-                if (config.pskEnc.isNotEmpty()) store.unseal(config.pskEnc).toByteArray(Charsets.UTF_8) else null
+                if (config.pskEnc.isNotEmpty()) store.unseal(config.pskEnc).toByteArray(Charsets.ISO_8859_1) else null
             } catch (e: Exception) {
                 null
             }

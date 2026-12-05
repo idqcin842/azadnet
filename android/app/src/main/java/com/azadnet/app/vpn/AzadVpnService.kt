@@ -13,6 +13,7 @@ import com.azadnet.app.R
 import com.azadnet.app.data.AppState
 import com.azadnet.app.net.Crypto
 import com.azadnet.app.net.TunnelClient
+import com.azadnet.app.net.WorkerDeployer
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -30,14 +31,21 @@ import java.util.concurrent.TimeUnit
  * The tunnel WebSocket is dialed and VERIFIED before the TUN is established,
  * so the device never loses connectivity when the relay is unreachable.
  *
+ * A supervisor keeps the session healthy for as long as the VPN runs:
+ *  - app-level PING/PONG heartbeat detects dead links (NAT/DPI kills) fast;
+ *  - the transport re-dials automatically after any drop, so the VPN stays up;
+ *  - an outdated worker template is re-deployed automatically (same PSK).
+ *
  * Liveness note: hev's TProxyStartService spawns its worker thread and
  * returns immediately (see src/hev-jni.c) — liveness is TProxyIsRunning().
  */
 class AzadVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
-    private var tunnel: TunnelClient? = null
     private var socks: Socks5Server? = null
+
+    @Volatile
+    private var currentClient: TunnelClient? = null
 
     @Volatile
     private var stopping = false
@@ -66,24 +74,28 @@ class AzadVpnService : VpnService() {
             val workerUrl = AppState.config.workerUrl
             if (workerUrl.isEmpty()) throw IOException("not configured (no worker)")
 
+            // 0. Push template fixes to already-deployed relays (best effort).
+            ensureWorkerUpToDate(workerUrl, psk)
+
             // 1. Dial + verify the tunnel FIRST. Only cut the network over once
             // the relay is confirmed reachable (this also resolves the Worker
             // host before the TUN exists, so no fake-IP deadlocks).
-            val keys = Crypto.deriveKeys(psk)
-            val (ts, mac) = Crypto.authHeaders(keys.auth, ByteArray(0), System.currentTimeMillis() / 1000)
-            val wsUrl = "$workerUrl/x/ws?ts=$ts&mac=$mac"
-            val client = TunnelClient(psk, wsUrl, protectedClient())
-            tunnel = client
-            client.onTransportClosed = { transportLost = true }
+            val client = dial(workerUrl, psk)
+            currentClient = client
             if (!client.awaitConnect(20_000)) {
+                currentClient = null
                 throw IOException(
                     "could not reach the relay at $workerUrl (${client.connectError() ?: "timeout"}). " +
                         "If your network blocks workers.dev, connect a VPN or proxy and tap Connect again."
                 )
             }
+            client.onTransportClosed = { transportLost = true }
 
             // 2. Local SOCKS5: every TCP flow becomes one sealed tunnel session.
-            val server = Socks5Server({ host, port -> client.open(host, port).asStream() })
+            val server = Socks5Server({ host, port ->
+                val c = currentClient ?: throw IOException("reconnecting to the relay")
+                c.open(host, port).asStream()
+            })
             socks = server
             server.start()
 
@@ -129,7 +141,7 @@ class AzadVpnService : VpnService() {
             var up = false
             for (i in 0 until 12) {
                 Thread.sleep(250)
-                if (hev.htproxy.TProxyService.TProxyIsRunning()) {
+                if (hevIsRunning()) {
                     up = true
                     break
                 }
@@ -139,21 +151,48 @@ class AzadVpnService : VpnService() {
             AppState.setStatus(AppState.Status.Connected())
             AppState.notifyConnected()
 
-            // 5. Stay alive while the whole data path is healthy.
-            while (!stopping &&
-                hev.htproxy.TProxyService.TProxyIsRunning() &&
-                tunnel != null &&
-                !transportLost
-            ) {
+            // 5. Supervisor: heartbeat + auto-reconnect. The VPN stays up even
+            // when the relay link dies — sessions heal on reconnect.
+            var lastPing = System.currentTimeMillis()
+            while (!stopping && hevIsRunning()) {
                 Thread.sleep(500)
+                val now = System.currentTimeMillis()
+                val c = currentClient
+                if (!transportLost && c != null) {
+                    if (now - c.lastInbound > 75_000) {
+                        // Dead link (NAT/DPI): force a reconnect.
+                        runCatching { c.close() }
+                        transportLost = true
+                    } else if (now - lastPing > 20_000) {
+                        lastPing = now
+                        runCatching { c.ping() }
+                    }
+                }
+                if (transportLost && !stopping && hevIsRunning()) {
+                    AppState.setStatus(AppState.Status.Connecting)
+                    var reconnected = false
+                    while (!stopping && hevIsRunning()) {
+                        val nc = runCatching { dial(workerUrl, psk) }.getOrNull()
+                        if (nc != null && nc.awaitConnect(20_000)) {
+                            currentClient = nc
+                            transportLost = false
+                            nc.onTransportClosed = { transportLost = true }
+                            lastPing = System.currentTimeMillis()
+                            AppState.setStatus(AppState.Status.Connected())
+                            reconnected = true
+                            break
+                        }
+                        runCatching { nc?.close() }
+                        Thread.sleep(5_000)
+                    }
+                    if (!reconnected) break
+                }
             }
             if (!stopping) {
-                // Something died on its own — say why instead of silently
-                // dropping back to Disconnected.
-                val why = when {
-                    transportLost -> "the connection to the relay was lost"
-                    tunnel == null -> "the tunnel was closed"
-                    else -> "the tunnel engine stopped unexpectedly"
+                val why = if (!hevIsRunning()) {
+                    "the tunnel engine stopped unexpectedly"
+                } else {
+                    "the connection to the relay could not be restored"
                 }
                 AppState.setStatus(AppState.Status.Error("$why — tap Connect to retry"))
             }
@@ -163,6 +202,55 @@ class AzadVpnService : VpnService() {
             }
         } finally {
             shutdown()
+        }
+    }
+
+    private fun hevIsRunning(): Boolean = try {
+        hev.htproxy.TProxyService.TProxyIsRunning()
+    } catch (t: Throwable) {
+        false
+    }
+
+    /** Fresh authenticated transport to the relay. */
+    private fun dial(workerUrl: String, psk: ByteArray): TunnelClient {
+        val keys = Crypto.deriveKeys(psk)
+        val (ts, mac) = Crypto.authHeaders(keys.auth, ByteArray(0), System.currentTimeMillis() / 1000)
+        val wsUrl = "$workerUrl/x/ws?ts=$ts&mac=$mac"
+        return TunnelClient(psk, wsUrl, protectedClient())
+    }
+
+    /**
+     * If the relay answers /healthz with an older template version, re-deploy
+     * the embedded worker (same PSK) so fixes reach existing installs.
+     */
+    private fun ensureWorkerUpToDate(workerUrl: String, psk: ByteArray) {
+        val version = try {
+            val req = okhttp3.Request.Builder().url("$workerUrl/healthz").get().build()
+            okhttp3.OkHttpClient.Builder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .build().newCall(req).execute().use { resp ->
+                    if (resp.code == 200) {
+                        Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
+                            .find(resp.body?.string() ?: "")?.groupValues?.get(1)
+                    } else null
+                }
+        } catch (e: Exception) {
+            null
+        } ?: return // can't tell — the WS dial below reports accurately
+        if (version == WorkerDeployer.TEMPLATE_VERSION) return
+        val cfToken = try {
+            AppState.store.unseal(AppState.config.cfTokenEnc)
+        } catch (e: Exception) {
+            return
+        }
+        try {
+            WorkerDeployer.redeploy(
+                this, cfToken, AppState.config.accountId,
+                AppState.config.workerName, psk
+            )
+        } catch (e: Exception) {
+            // Best effort: the already-deployed worker may still work.
         }
     }
 
@@ -181,10 +269,10 @@ class AzadVpnService : VpnService() {
         }
         socks = null
         try {
-            tunnel?.close()
+            currentClient?.close()
         } catch (ignored: Exception) {
         }
-        tunnel = null
+        currentClient = null
         try {
             tun?.close()
         } catch (ignored: Exception) {

@@ -13,6 +13,8 @@ import java.util.concurrent.TimeUnit
  * assets) into the user's Cloudflare account and verifies it end to end.
  */
 object WorkerDeployer {
+    /** Version stamped into the deployed worker template. */
+    const val TEMPLATE_VERSION = "0.3.2"
 
     data class Result(
         val workerUrl: String,
@@ -49,7 +51,7 @@ object WorkerDeployer {
         accountId: String,
         botToken: String,
         workerName: String = "azadnet-relay",
-        version: String = "0.3.1",
+        version: String = TEMPLATE_VERSION,
     ): Result {
         val rnd = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val psk = Crypto.deriveInstallPsk(b64.encodeToString(rnd), botToken)
@@ -102,5 +104,24 @@ object WorkerDeployer {
         }
 
         return Result(workerUrl, workerName, username, validated, psk)
+    }
+
+    /**
+     * Re-deploy the worker template keeping the existing install PSK — used to
+     * push template fixes to already-configured installs without rotating keys.
+     */
+    fun redeploy(
+        context: Context,
+        cfToken: String,
+        accountId: String,
+        workerName: String,
+        psk: ByteArray,
+        version: String = TEMPLATE_VERSION,
+    ) {
+        val pskB64 = b64.encodeToString(psk)
+        val modules = renderModules(context, pskB64, version)
+        val cf = CfApi(cfToken)
+        cf.ensureSubdomain(accountId, "azadfree")
+        cf.deploy(accountId, workerName, modules)
     }
 }

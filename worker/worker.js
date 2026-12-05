@@ -216,17 +216,31 @@ async function runSession(ws, k) {
           queue([{ type: FRAME.ERR, sid: f.sid, payload: enc.encode("sid in use") }]);
           return;
         }
+        let socket = null;
         try {
           const socket = connect({ hostname: target.host, port: target.port });
           const writer = socket.writable.getWriter();
           sessions.set(f.sid, { socket, writer });
           // Surface connect failures as ERR instead of hanging the client:
           // only confirm OPEN once the TCP connection is actually established.
-          await socket.opened;
+          // A filtered destination can leave `opened` pending forever — cap it.
+          await Promise.race([
+            socket.opened,
+            new Promise((_, reject) =>
+              setTimeout(() => reject(new Error("connect timeout")), 15000)
+            ),
+          ]);
           queue([{ type: FRAME.OK, sid: f.sid }]);
           pump(f.sid, socket);
         } catch (e) {
           sessions.delete(f.sid);
+          if (socket) {
+            try {
+              socket.close();
+            } catch {
+              /* already closed */
+            }
+          }
           queue([
             {
               type: FRAME.ERR,
@@ -279,17 +293,16 @@ async function runSession(ws, k) {
     }
   }
 
-  ws.addEventListener("message", async (ev) => {
-    try {
+  ws.addEventListener("message", (ev) => {
+    // Handle frames without head-of-line blocking: one slow connect() must
+    // not stall other sessions' data on the same socket.
+    (async () => {
       const data = new Uint8Array(ev.data);
       const plain = await open(k.sealKey, data);
-      const frames = decodeFrames(plain);
-      for (const f of frames) {
-        await handleFrame(f);
+      for (const f of decodeFrames(plain)) {
+        handleFrame(f).catch(() => {});
       }
-    } catch {
-      /* drop undecryptable/ malformed messages */
-    }
+    })().catch(() => {});
   });
 
   const teardown = () => {

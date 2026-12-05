@@ -62,6 +62,7 @@ class TunnelClient(
         Request.Builder().url(normalizeWs(wsUrl)).build(),
         object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                lastInbound = System.currentTimeMillis()
                 connectLatch.countDown()
             }
 
@@ -114,7 +115,17 @@ class TunnelClient(
         sessions.remove(sid)
     }
 
+    /** Liveness: last time anything arrived from the relay. */
+    @Volatile
+    var lastInbound: Long = System.currentTimeMillis()
+
+    /** App-level heartbeat; the relay echoes T_PONG. */
+    fun ping() {
+        send(FrameCodec.Frame(FrameCodec.T_PING, 0))
+    }
+
     private fun handle(msg: ByteArray) {
+        lastInbound = System.currentTimeMillis()
         val plain = try {
             Crypto.open(keys.seal, msg)
         } catch (e: SecurityException) {
