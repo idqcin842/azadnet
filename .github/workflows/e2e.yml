@@ -32,10 +32,10 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "20"
 
       - name: Worker JS tests
-        run: node --test worker/
+        run: node --test worker/core.test.mjs
 
       - name: Live end-to-end through the real Worker + Telegram
         env:

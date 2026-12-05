@@ -215,6 +215,9 @@ class Socks5Server(
 
     // ------------------------------------------------------------- UDP (DNS only)
 
+    @Volatile
+    internal var lastError: Throwable? = null
+
     private fun udpLoop(ds: DatagramSocket) {
         val buf = ByteArray(64 * 1024)
         while (running.get()) {
@@ -224,13 +227,12 @@ class Socks5Server(
                 val data = pkt.data.copyOfRange(pkt.offset, pkt.offset + pkt.length)
                 val addr = pkt.address
                 val rport = pkt.port
-                Thread({
-                    val out = handleUdp(data) ?: return@Thread
-                    try {
-                        ds.send(DatagramPacket(out, out.size, addr, rport))
-                    } catch (ignored: Exception) {
-                    }
-                }, "socks5-udp-pkt").apply { isDaemon = true; start() }
+                try {
+                    val out = handleUdp(data) ?: continue
+                    ds.send(DatagramPacket(out, out.size, addr, rport))
+                } catch (t: Throwable) {
+                    lastError = t
+                }
             } catch (e: Exception) {
                 if (running.get()) Thread.sleep(50)
             }

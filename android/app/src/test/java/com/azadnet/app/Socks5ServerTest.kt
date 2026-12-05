@@ -111,8 +111,7 @@ class Socks5ServerTest {
 
     @Test
     fun dnsOverUdpIsResolvedAndAaaaZeroed() {
-        // Build a DNS query for example.com A+AAAA… (single A question is enough
-        // to test the relay; zeroAaaa is tested separately).
+        // Build a DNS query for example.com.
         val qname = byteArrayOf(7) + "example".toByteArray() + byteArrayOf(3) + "com".toByteArray() + byteArrayOf(0)
         val query = byteArrayOf(0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0) + qname + byteArrayOf(0, 1, 0, 1)
 
@@ -122,32 +121,36 @@ class Socks5ServerTest {
         val dnsResp = byteArrayOf(0x12, 0x34, 0x81.toByte(), 0x80.toByte(), 0, 1, 0, 1, 0, 0, 0, 0) + qname +
             byteArrayOf(0, 28, 0, 1) + answer
 
-        var sawQuery = false
+        var openedHost = ""
+        var openedPort = 0
         val framed = byteArrayOf((dnsResp.size shr 8).toByte(), (dnsResp.size and 0xFF).toByte()) + dnsResp
         val server = Socks5Server({ host, port ->
-            assertEquals("8.8.8.8", host)
-            assertEquals(53, port)
-            sawQuery = true
+            openedHost = host
+            openedPort = port
             FakeStream(listOf(framed))
         })
         server.start()
         try {
+            // 1) Deterministic: the logic path, called directly.
+            val header = byteArrayOf(0, 0, 0, 1, 8, 8, 8, 8, 0, 53)
+            val direct = server.handleUdp(header + query)
+            assertNotNull("handleUdp dropped the DNS packet", direct)
+            val body = direct!!.copyOfRange(10, direct.size)
+            assertEquals("8.8.8.8", openedHost)
+            assertEquals(53, openedPort)
+            assertTrue("AAAA not zeroed", body.copyOfRange(body.size - 16, body.size).all { it == 0.toByte() })
+
+            // 2) Through the real UDP socket, the way hev-socks5-tunnel sends.
             val ds = DatagramSocket()
             ds.soTimeout = 3000
-            // SOCKS5 UDP request header: RSV RSV FRAG ATYP=1 8.8.8.8:53 + payload
-            val header = byteArrayOf(0, 0, 0, 1, 8, 8, 8, 8, 0, 53)
             val pkt = header + query
             ds.send(DatagramPacket(pkt, pkt.size, InetSocketAddress("127.0.0.1", server.udpPort)))
             val buf = ByteArray(2048)
             val resp = DatagramPacket(buf, buf.size)
             ds.receive(resp)
+            assertNull("udp loop error: ${server.lastError}", server.lastError)
             val data = buf.copyOfRange(0, resp.length)
-            assertTrue(sawQuery)
-            // header (10) + dns response
             assertEquals(0, data[2].toInt()) // FRAG
-            val body = data.copyOfRange(10, data.size)
-            // AAAA rdata zeroed
-            assertTrue(body.copyOfRange(body.size - 16, body.size).all { it == 0.toByte() })
             ds.close()
         } finally {
             server.stop()
