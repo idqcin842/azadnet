@@ -45,6 +45,13 @@ class LiveTunnelIT {
         val coreMjs = File(root, "worker/core.mjs").readText()
         return mapOf("worker.js" to workerJs, "core.mjs" to coreMjs)
     }
+
+    /** Same authenticated WS URL the app builds in AzadVpnService.dial(). */
+    private fun dial(workerUrl: String, psk: ByteArray): TunnelClient {
+        val keys = Crypto.deriveKeys(psk)
+        val (ts, mac) = Crypto.authHeaders(keys.auth, ByteArray(0), System.currentTimeMillis() / 1000)
+        return TunnelClient(psk, "$workerUrl/x/ws?ts=$ts&mac=$mac")
+    }
     @Test
     fun fullAppPathLive() {
         if (env("AZADNET_E2E") != "1") {
@@ -92,8 +99,11 @@ class LiveTunnelIT {
             println("LiveTunnelIT: healthz OK")
 
             // ---- LEG 1: direct tunnel data path (TunnelClient → worker → target)
-            val client = TunnelClient(psk, url)
-            assertTrue("TunnelClient connect failed", client.awaitConnect(20_000))
+            val client = dial(url, psk)
+            assertTrue(
+                "TunnelClient connect failed: ${client.connectError()}",
+                client.awaitConnect(20_000)
+            )
             println("LiveTunnelIT: transport open")
             runBlocking {
                 val s = client.open("api.telegram.org", 80)
@@ -166,8 +176,11 @@ class LiveTunnelIT {
             // ---- LEG 4: the user's failure scenario — transport drops, then re-dial
             client.close()
             Thread.sleep(500)
-            val client2 = TunnelClient(psk, url)
-            assertTrue("re-dial after transport drop failed", client2.awaitConnect(20_000))
+            val client2 = dial(url, psk)
+            assertTrue(
+                "re-dial after transport drop failed: ${client2.connectError()}",
+                client2.awaitConnect(20_000)
+            )
             runBlocking {
                 val s = client2.open("api.telegram.org", 80)
                 s.write("GET / HTTP/1.0\r\nHost: api.telegram.org\r\n\r\n".toByteArray())
