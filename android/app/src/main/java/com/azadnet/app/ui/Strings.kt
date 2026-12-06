@@ -70,6 +70,11 @@ object Strings {
         "connect_stats_title" to "Session",
         "stat_worker" to "Relay", "stat_bot" to "Bot",
         "settings" to "Settings", "run_setup_again" to "Run setup again",
+        "logs" to "Logs", "logs_title" to "Logs",
+        "logs_hint" to "Exact events from the tunnel, transport and Worker — copy them when reporting a problem.",
+        "logs_copy" to "Copy all", "logs_copied" to "Logs copied.",
+        "logs_clear" to "Clear", "logs_empty" to "No log entries yet.",
+        "back" to "Back",
 
         "settings_title" to "Settings", "settings_lang" to "Language",
         "reset_everything" to "Reset everything",
@@ -156,6 +161,11 @@ object Strings {
         "connect_stats_title" to "نشست",
         "stat_worker" to "رله", "stat_bot" to "ربات",
         "settings" to "تنظیمات", "run_setup_again" to "اجرای دوباره راه‌اندازی",
+        "logs" to "لاگ‌ها", "logs_title" to "لاگ‌ها",
+        "logs_hint" to "رویدادهای دقیق تانل، ارتباط و Worker — هنگام گزارش مشکل، آن‌ها را کپی کنید.",
+        "logs_copy" to "کپی همه", "logs_copied" to "لاگ‌ها کپی شد.",
+        "logs_clear" to "پاک کردن", "logs_empty" to "هنوز لاگی ثبت نشده است.",
+        "back" to "بازگشت",
 
         "settings_title" to "تنظیمات", "settings_lang" to "زبان",
         "reset_everything" to "پاک‌کردن همه‌چیز",

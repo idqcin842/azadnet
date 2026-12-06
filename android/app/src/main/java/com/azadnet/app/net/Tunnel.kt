@@ -1,5 +1,6 @@
 package com.azadnet.app.net
 
+import com.azadnet.app.data.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -64,6 +65,7 @@ class TunnelClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 lastInbound = System.currentTimeMillis()
                 connectLatch.countDown()
+                AppLog.i("ws", "connected")
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -73,12 +75,14 @@ class TunnelClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 connectError = connectError ?: t.message
                 connectLatch.countDown()
+                AppLog.w("ws", "connect failed: ${t.message}")
                 closeAll("transport: ${t.message}")
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 connectError = connectError ?: "closed"
                 connectLatch.countDown()
+                AppLog.w("ws", "closed (code=$code)")
                 closeAll("transport closed")
             }
         }
@@ -140,7 +144,10 @@ class TunnelClient(
             val s = sessions[f.sid]
             when (f.type) {
                 FrameCodec.T_OK -> s?.markOpened(null)
-                FrameCodec.T_ERR -> s?.markOpened(String(f.payload, Charsets.UTF_8))
+                FrameCodec.T_ERR -> {
+                    AppLog.w("relay", "open failed: ${String(f.payload, Charsets.UTF_8)}")
+                    s?.markOpened(String(f.payload, Charsets.UTF_8))
+                }
                 FrameCodec.T_DATA -> s?.deliver(f.payload)
                 FrameCodec.T_CLOSE -> {
                     s?.remoteClose()
@@ -154,6 +161,7 @@ class TunnelClient(
 
     private fun closeAll(reason: String?) {
         if (!closed.compareAndSet(false, true)) return
+        AppLog.w("ws", "teardown: ${reason ?: "unknown"}")
         keepalive?.cancel(true)
         webSocket.close(1000, null)
         sessions.values.forEach { it.remoteClose() }

@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Welcome, Cf, Bot, Deploy, Link, Connect }
+private enum class Screen { Welcome, Cf, Bot, Deploy, Link, Connect, Logs }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -183,12 +183,17 @@ private fun AzadApp(dark: Boolean, onToggleDark: () -> Unit) {
                             ctx.startService(i)
                         },
                         onSettings = { snackbar = t("settings_title") },
+                        onLogs = { screen = Screen.Logs },
                         onReset = {
                             scope.launch {
                                 AppState.reset()
                                 screen = Screen.Welcome
                             }
                         },
+                    )
+                    Screen.Logs -> com.azadnet.app.ui.LogsScreen(
+                        lang = AppState.config.lang,
+                        onBack = { screen = Screen.Connect },
                     )
                 }
                 snackbar?.let { msg ->
@@ -491,6 +496,7 @@ private fun ConnectScreen(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onSettings: () -> Unit,
+    onLogs: () -> Unit,
     onReset: () -> Unit,
 ) {
     Text(t("connect_title"), style = typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -552,6 +558,7 @@ private fun ConnectScreen(
     Spacer(Modifier.height(8.dp))
     Row {
         TextButton(onClick = onSettings) { Text(t("settings")) }
+        TextButton(onClick = onLogs) { Text(t("logs")) }
         TextButton(onClick = onReset) { Text(t("reset_everything")) }
     }
 }

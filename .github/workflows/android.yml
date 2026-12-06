@@ -45,6 +45,14 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest
 
+      - name: Live app-path integration (real Cloudflare + Telegram)
+        working-directory: android
+        env:
+          AZADNET_E2E: "1"
+          AZADNET_E2E_CF_TOKEN: ${{ secrets.AZADNET_E2E_CF_TOKEN }}
+          AZADNET_E2E_BOT_TOKEN: ${{ secrets.AZADNET_E2E_BOT_TOKEN }}
+        run: ./gradlew :app:testDebugUnitTest --tests "com.azadnet.app.LiveTunnelIT"
+
       - name: Build APKs (debug + release)
         working-directory: android
         env:

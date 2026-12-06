@@ -8,8 +8,10 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.azadnet.app.BuildConfig
 import com.azadnet.app.MainActivity
 import com.azadnet.app.R
+import com.azadnet.app.data.AppLog
 import com.azadnet.app.data.AppState
 import com.azadnet.app.net.Crypto
 import com.azadnet.app.net.StickyDns
@@ -75,6 +77,7 @@ class AzadVpnService : VpnService() {
     }
 
     private fun run() {
+        AppLog.i("vpn", "connect requested (worker=${AppState.config.workerUrl})")
         try {
             isRunning = true
             val psk = AppState.psk ?: throw IOException("not configured (no key)")
@@ -91,12 +94,15 @@ class AzadVpnService : VpnService() {
             var client: TunnelClient? = null
             var dialErr = "timeout"
             for (attempt in 1..3) {
+                AppLog.i("ws", "dial attempt $attempt → $workerUrl")
                 val c = dial(workerUrl, psk)
                 if (c.awaitConnect(20_000)) {
+                    AppLog.i("ws", "transport open (attempt $attempt)")
                     client = c
                     break
                 }
                 dialErr = c.connectError() ?: "timeout"
+                AppLog.w("ws", "dial attempt $attempt failed: $dialErr")
                 runCatching { c.close() }
                 Thread.sleep(4_000)
             }
@@ -109,6 +115,7 @@ class AzadVpnService : VpnService() {
             first.onTransportClosed = { r ->
                 transportReason = r
                 transportLost = true
+                AppLog.w("ws", "transport lost: ${r ?: "unknown reason"}")
             }
 
             // 2. Local SOCKS5: every TCP flow becomes one sealed tunnel session.
@@ -120,6 +127,9 @@ class AzadVpnService : VpnService() {
             server.start()
 
             // 3. TUN: capture IPv4 + IPv6 so nothing can leak outside the tunnel.
+            //    Our own app is EXCLUDED from the VPN: the control WebSocket
+            //    must never route into the tunnel it is carrying (this also
+            //    removes any dependence on protect() succeeding).
             val builder = Builder()
                 .setSession("AzadNet")
                 .setMtu(1500)
@@ -127,8 +137,10 @@ class AzadVpnService : VpnService() {
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
                 .addDnsServer(DNS_SERVER)
+                .addDisallowedApplication(BuildConfig.APPLICATION_ID)
             val fd = builder.establish() ?: throw IOException("VPN permission revoked")
             tun = fd
+            AppLog.i("vpn", "TUN established (self excluded from VPN)")
 
             // 4. Hand the TUN fd to the official hev-socks5-tunnel stack.
             //    TProxyStartService spawns its worker thread and returns at once;
@@ -166,10 +178,15 @@ class AzadVpnService : VpnService() {
                     break
                 }
             }
-            if (!up) throw IOException("tun2socks engine exited during startup")
+            if (!up) {
+                AppLog.e("hev", "engine exited during startup")
+                throw IOException("tun2socks engine exited during startup")
+            }
+            AppLog.i("hev", "engine running (socks=${server.port})")
 
             AppState.setStatus(AppState.Status.Connected())
             AppState.notifyConnected()
+            AppLog.i("vpn", "CONNECTED")
 
             // 5. Supervisor: heartbeat + auto-reconnect. The VPN stays up even
             // when the relay link dies — sessions heal on reconnect.
@@ -189,6 +206,7 @@ class AzadVpnService : VpnService() {
                     }
                 }
                 if (transportLost && !stopping && hevIsRunning()) {
+                    AppLog.i("ws", "reconnecting…")
                     AppState.setStatus(AppState.Status.Connecting)
                     var reconnected = false
                     var attempts = 0
@@ -202,13 +220,16 @@ class AzadVpnService : VpnService() {
                             nc.onTransportClosed = { r ->
                                 transportReason = r
                                 transportLost = true
+                                AppLog.w("ws", "transport lost: ${r ?: "unknown reason"}")
                             }
                             lastPing = System.currentTimeMillis()
                             AppState.setStatus(AppState.Status.Connected())
+                            AppLog.i("ws", "reconnected (attempt $attempts)")
                             reconnected = true
                             break
                         }
                         lastErr = nc?.connectError() ?: "dial failed"
+                        AppLog.w("ws", "reconnect attempt $attempts failed: $lastErr")
                         runCatching { nc?.close() }
                         if (attempts >= 4) {
                             // Keep retrying in the background, but stop showing
@@ -233,6 +254,7 @@ class AzadVpnService : VpnService() {
                 AppState.setStatus(AppState.Status.Error("$why — tap Connect to retry"))
             }
         } catch (e: Exception) {
+            AppLog.e("vpn", "connect failed: ${e.message}")
             if (!stopping) {
                 AppState.setStatus(AppState.Status.Error(e.message ?: "vpn failed"))
             }
@@ -295,6 +317,7 @@ class AzadVpnService : VpnService() {
     @Synchronized
     private fun shutdown() {
         if (stopping) return // cleanup already done (or in progress) elsewhere
+        AppLog.i("vpn", "shutdown (stopping=$stopping)")
         stopping = true
         isRunning = false
         try {
@@ -334,7 +357,8 @@ class AzadVpnService : VpnService() {
     private fun protectedClient(dns: okhttp3.Dns): okhttp3.OkHttpClient {
         val factory = object : javax.net.SocketFactory() {
             private fun protectAndReturn(s: Socket): Socket {
-                protect(s)
+                val ok = protect(s)
+                if (!ok) AppLog.w("vpn", "protect() failed for a control socket")
                 return s
             }
 

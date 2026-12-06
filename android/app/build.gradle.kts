@@ -22,8 +22,8 @@ android {
         applicationId = "com.azadnet.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.3.3"
+        versionCode = 8
+        versionName = "0.3.4"
     }
 
     // Release signing: CI provides the keystore via env vars. When they are
@@ -108,4 +108,5 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.json:json:20240303")
 }

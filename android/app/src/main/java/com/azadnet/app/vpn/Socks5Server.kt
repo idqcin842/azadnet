@@ -260,7 +260,10 @@ class Socks5Server(
         val dstPort = ((data[headerLen - 2].toInt() and 0xFF) shl 8) or (data[headerLen - 1].toInt() and 0xFF)
         if (dstPort != 53) return null // only DNS; everything else falls back to TCP
         val query = data.copyOfRange(headerLen, data.size)
-        val resp = resolveDns(query) ?: return null
+        val resp = resolveDns(query) ?: run {
+            com.azadnet.app.data.AppLog.w("dns", "resolve failed (upstream=$dnsUpstream)")
+            return null
+        }
         val header = data.copyOfRange(0, headerLen)
         header[2] = 0 // FRAG = 0
         return header + resp
