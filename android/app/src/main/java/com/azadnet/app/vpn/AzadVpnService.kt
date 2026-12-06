@@ -8,7 +8,6 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import com.azadnet.app.BuildConfig
 import com.azadnet.app.MainActivity
 import com.azadnet.app.R
 import com.azadnet.app.data.AppLog
@@ -137,7 +136,7 @@ class AzadVpnService : VpnService() {
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
                 .addDnsServer(DNS_SERVER)
-                .addDisallowedApplication(BuildConfig.APPLICATION_ID)
+                .addDisallowedApplication(packageName)
             val fd = builder.establish() ?: throw IOException("VPN permission revoked")
             tun = fd
             AppLog.i("vpn", "TUN established (self excluded from VPN)")
